@@ -19,3 +19,9 @@ func AlertID(ruleID, symbol, triggeredAt string) string {
 	sum := sha256.Sum256([]byte(ruleID + "|" + symbol + "|" + triggeredAt))
 	return hex.EncodeToString(sum[:])[:32]
 }
+
+// NewsAlertID is deterministic per (rule, symbol, news_key).
+func NewsAlertID(ruleID, symbol, newsKey string) string {
+	sum := sha256.Sum256([]byte(ruleID + "|" + symbol + "|" + newsKey))
+	return hex.EncodeToString(sum[:])[:32]
+}

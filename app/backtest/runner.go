@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	dailysvc "github.com/carpick/hackathon-2026-12-12/app/daily/service"
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
 	"github.com/carpick/hackathon-2026-12-12/app/indicators"
 	"github.com/carpick/hackathon-2026-12-12/internal/twelvedata"
@@ -14,6 +15,11 @@ import (
 // MarketData loads daily candles for a symbol.
 type MarketData interface {
 	DailySeries(ctx context.Context, symbol string, outputsize int, lastClosed string) ([]indicators.Candle, error)
+}
+
+// FieldData optionally resolves fundamental field operands.
+type FieldData interface {
+	ResolveField(ctx context.Context, symbol, fieldRef string) (float64, bool, error)
 }
 
 // Alert is one backtest firing (triggered_at is YYYY-MM-DD).
@@ -80,17 +86,23 @@ func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHist
 	var prev engine.EvalContext
 	havePrev := false
 
-	fieldCtx, err := fieldContext(ctx, cond, sym, fields)
-	if err != nil {
-		return nil, err
+	fieldPaths := dailysvc.CollectFieldPaths(cond)
+	var fieldCtx engine.EvalContext
+	if fields != nil && len(fieldPaths) > 0 {
+		var err error
+		fieldCtx, err = dailysvc.ResolveFields(ctx, fields, sym, fieldPaths)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if before := twelvedata.DayBefore(fullHistory, window[0].Datetime); before != "" {
+		var err error
 		prev, err = buildContext(cond, sym, fullHistory, before)
 		if err != nil {
 			return nil, err
 		}
-		mergeEvalContext(prev, fieldCtx)
+		dailysvc.MergeEvalContext(prev, fieldCtx)
 		havePrev = true
 		if engine.Eval(cond, prev, prev) {
 			matched = true
@@ -102,7 +114,7 @@ func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHist
 		if err != nil {
 			return nil, err
 		}
-		mergeEvalContext(cur, fieldCtx)
+		dailysvc.MergeEvalContext(cur, fieldCtx)
 		var prevCtx engine.EvalContext
 		if havePrev {
 			prevCtx = prev
@@ -123,17 +135,6 @@ func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHist
 		havePrev = true
 	}
 	return out, nil
-}
-
-func fieldContext(ctx context.Context, cond engine.Condition, sym string, fields FieldData) (engine.EvalContext, error) {
-	if fields == nil {
-		return engine.EvalContext{}, nil
-	}
-	paths := collectFieldPaths(cond)
-	if len(paths) == 0 {
-		return engine.EvalContext{}, nil
-	}
-	return resolveFields(ctx, fields, sym, paths)
 }
 
 func buildContext(cond engine.Condition, symbol string, candles []indicators.Candle, date string) (engine.EvalContext, error) {

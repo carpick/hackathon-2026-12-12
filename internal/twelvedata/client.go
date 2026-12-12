@@ -29,6 +29,8 @@ const (
 type MarketClient interface {
 	DailySeries(ctx context.Context, symbol string, outputsize int, lastClosed string) ([]indicators.Candle, error)
 	FetchJSON(ctx context.Context, endpoint string, params url.Values) ([]byte, error)
+	ResolveField(ctx context.Context, symbol, fieldRef string) (float64, bool, error)
+	FetchNews(ctx context.Context, symbol string) ([]Article, error)
 }
 
 // Clock provides time for credit windows and cache keys.
@@ -42,16 +44,18 @@ func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 // Client is the production Twelve Data HTTP client.
 type Client struct {
-	apiKey      string
-	baseURL     string
-	http        *http.Client
-	credits     *creditCounter
-	sf          singleflight.Group
-	mem         sync.Map // cacheKey -> []byte
-	cacheGet    func(ctx context.Context, key string) ([]byte, bool, error)
-	cachePut    func(ctx context.Context, key string, payload []byte, fetchedAt time.Time) error
-	clk         Clock
-	creditLimit int
+	apiKey       string
+	baseURL      string
+	http         *http.Client
+	credits      *creditCounter
+	sf           singleflight.Group
+	mem          sync.Map // cacheKey -> []byte
+	cacheGet     func(ctx context.Context, key string) ([]byte, bool, error)
+	cachePut     func(ctx context.Context, key string, payload []byte, fetchedAt time.Time) error
+	clk          Clock
+	creditLimit  int
+	newsPath     string
+	newsDisabled bool
 }
 
 type Option func(*Client)
@@ -72,6 +76,10 @@ func WithCache(
 
 func WithCreditLimit(n int) Option {
 	return func(cl *Client) { cl.creditLimit = n }
+}
+
+func WithBaseURL(u string) Option {
+	return func(cl *Client) { cl.baseURL = u }
 }
 
 func NewClient(apiKey string, opts ...Option) *Client {
@@ -137,6 +145,34 @@ func (c *Client) FetchJSON(ctx context.Context, endpoint string, params url.Valu
 	return c.getCached(ctx, key, func() ([]byte, error) {
 		return c.doRequest(ctx, endpoint, cp, 1)
 	})
+}
+
+// getCachedEphemeral is in-memory only (used for news polling buckets).
+func (c *Client) getCachedEphemeral(ctx context.Context, key string, fetch func() ([]byte, error)) ([]byte, error) {
+	if v, ok := c.mem.Load(key); ok {
+		return v.([]byte), nil
+	}
+	v, err, _ := c.sf.Do(key, func() (any, error) {
+		if b, ok := c.mem.Load(key); ok {
+			return b.([]byte), nil
+		}
+		b, err := fetch()
+		if err != nil {
+			return nil, err
+		}
+		if errorJSON(b) {
+			if dailyQuotaJSON(b) || perMinuteRateLimitJSON(b) {
+				return nil, twelvedataAPIError(b)
+			}
+			return nil, twelvedataAPIError(b)
+		}
+		c.mem.Store(key, b)
+		return b, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.([]byte), nil
 }
 
 func (c *Client) getCached(ctx context.Context, key string, fetch func() ([]byte, error)) ([]byte, error) {

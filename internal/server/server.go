@@ -60,6 +60,12 @@ func NewRouter(cfg config.Config, log *slog.Logger, deps Deps) *gin.Engine {
 }
 
 func Run(cfg config.Config, log *slog.Logger, deps Deps) error {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	return RunWithContext(ctx, cfg, log, deps)
+}
+
+func RunWithContext(ctx context.Context, cfg config.Config, log *slog.Logger, deps Deps) error {
 	router := NewRouter(cfg, log, deps)
 
 	srv := &http.Server{
@@ -79,8 +85,6 @@ func Run(cfg config.Config, log *slog.Logger, deps Deps) error {
 		}
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	<-ctx.Done()
 	log.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
