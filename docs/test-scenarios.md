@@ -7,7 +7,6 @@ Companion to [`test-plan.md`](test-plan.md). Copy-paste **curl** and JSON for ed
 ```bash
 export URL='https://your-engine.example.com'   # no trailing slash required
 export USER='qa-manual-1'
-export EVAL_TOKEN='same-value-as-server-EVAL_TOKEN'
 ```
 
 Create rule template:
@@ -24,7 +23,6 @@ Post eval ticks:
 ```bash
 post_ticks() {
   curl -sS -w '\nHTTP %{http_code}\n' -X POST "$URL/eval/ticks" \
-    -H "Authorization: Bearer $EVAL_TOKEN" \
     -H 'Content-Type: application/json' -d "$1"
 }
 ```
@@ -168,36 +166,26 @@ post_ticks '{"ticks":[],"extra":1}'
 
 ---
 
-## 2. `POST /eval/ticks` — auth, all-or-nothing, state transitions
+## 2. `POST /eval/ticks` — public access, all-or-nothing, state transitions
 
 Use dedicated user `USER=eval-ticks-qa`. Create rules via normal API on `EVAL:*` symbols.
 
-### 2.1 Missing Bearer → `401`
+Public `POST /eval/ticks` (no `Authorization` / no `EVAL_TOKEN`) matches the updated hackathon spec; execute §2 against a build where the backend has removed eval `BearerAuth` (`internal/server/server.go`, `api/openapi.yaml`, `TestEvalTicksAuth`). Until that PR merges to `main`, expect `401` from current servers.
+
+### 2.1 Public access without `Authorization` → `200`
 
 ```bash
 curl -sS -w '\nHTTP %{http_code}\n' -X POST "$URL/eval/ticks" \
   -H 'Content-Type: application/json' -d '{"ticks":[]}'
-```
-
-**Expect:** `401` `{"error":"unauthorized"}`.
-
-### 2.2 Bad Bearer → `401`
-
-```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$URL/eval/ticks" \
-  -H 'Authorization: Bearer wrong-token' \
-  -H 'Content-Type: application/json' -d '{"ticks":[]}'
-```
-
-**Expect:** `401`.
-
-### 2.3 Authorized empty batch → `200`
-
-```bash
-post_ticks '{"ticks":[]}'
 ```
 
 **Expect:** `200` `{"accepted":0}`.
+
+### 2.2 *(Retired)* — Missing Bearer → `401`
+
+*(2.2–2.3 retired: Bearer auth removed from hackathon spec.)*
+
+### 2.3 *(Retired)* — Bad Bearer → `401`
 
 ### 2.4 Out-of-order mid-batch — all-or-nothing
 
@@ -346,7 +334,7 @@ Optional manual `EVAL:` state:
 
 ```bash
 kill -9 <engine-pid>
-# Restart with same DB_PATH, TWELVEDATA_API_KEY, EVAL_TOKEN, etc.
+# Restart with same DB_PATH, TWELVEDATA_API_KEY, etc.
 curl -sS "$URL/healthz"
 ```
 
@@ -518,4 +506,4 @@ Test at **`1440×900`**, **`768×1024`**, **`390×844`** (DevTools device mode).
 
 ---
 
-*Aligned with `api/openapi.yaml`, `app/engine/validate.go`, and `evals/run_evals.py` (no `--token`; eval ticks via `EVAL_TOKEN` + Bearer only).*
+*Aligned with `api/openapi.yaml` and `app/engine/validate.go` once the backend public-API PR merges (`POST /eval/ticks` without Bearer). `evals/run_evals.py` is from the hackathon spec pack (this repo has `evals/public_cases.json` only).*

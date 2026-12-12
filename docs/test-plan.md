@@ -1,6 +1,6 @@
 # Alert Engine — ISTQB Test Plan (Risk-Based)
 
-Hackathon backend track (`carpick/hackathon-2026-12-12`). Contract: [`api/openapi.yaml`](../api/openapi.yaml). Public cases: [`evals/public_cases.json`](../evals/public_cases.json). Runner: `evals/run_evals.py` (Python 3.8+, no deps).
+Hackathon backend track (`carpick/hackathon-2026-12-12`). Contract: [`api/openapi.yaml`](../api/openapi.yaml). Public cases: [`evals/public_cases.json`](../evals/public_cases.json) (in-repo). Runner: `evals/run_evals.py` (Python 3.8+, no deps) from the hackathon spec pack — copy it into `evals/` next to `public_cases.json`, or run from the spec pack’s `evals/` directory with `--cases` pointing at this repo’s `evals/public_cases.json`.
 
 **Executable scenarios (curl, JSON batches, UI checklists):** [`test-scenarios.md`](test-scenarios.md)
 
@@ -19,10 +19,10 @@ Implemented surfaces relevant to QA (foundation through issue #4):
 | Rule CRUD | `POST/GET/DELETE /users/{user_id}/rules` |
 | Alerts | `GET /users/{user_id}/alerts?since=` (RFC 3339 UTC, oldest first) |
 | Backtest | `GET .../backtest?days=` — daily / price-only stream; rejects news and intraday-indicator stream rules (`400`) |
-| Eval ticks | `POST /eval/ticks` — Bearer `EVAL_TOKEN`; `DisallowUnknownFields` on body |
+| Eval ticks | `POST /eval/ticks` — public (no auth); `DisallowUnknownFields` on body |
 | Validation | `app/engine/validate.go` — field paths in `{"error":"..."}`; intervals `1min`,`5min`,`1h`,`1day`; no mixing `1day` + intraday |
 | Modes | `app/engine/mode.go` — `daily` / `stream` / `news` classification |
-| Errors | Single-key JSON `{"error": "..."}` for `400` / `401` |
+| Errors | Single-key JSON `{"error": "..."}` for `400` / `404` |
 | Persistence | SQLite WAL; deterministic `alert_id` + `INSERT OR IGNORE` |
 
 ### 1.2 Scope
@@ -38,7 +38,7 @@ Implemented surfaces relevant to QA (foundation through issue #4):
 
 - Performance tuning beyond stated thresholds (`< 1s` tick-to-alert, `≤ 0.5%` indicator error, 610 credits/min).
 - Non-tested Twelve Data intervals, operators, or operands outside OpenAPI enums.
-- Security beyond eval Bearer token and user_id path isolation (no auth product).
+- Security beyond user_id path isolation (no auth product; `POST /eval/ticks` is public per hackathon spec).
 - Load testing beyond “hundreds of users / thousands of rules” scenario in Level 5.
 - Mobile native apps; only responsive web viewports.
 
@@ -64,8 +64,8 @@ Implemented surfaces relevant to QA (foundation through issue #4):
 - GitHub **Go CI** green: `gofmt`, `go vet`, `go build`, `go test -race`, `golangci-lint` (see [`.github/workflows/go-ci.yml`](../.github/workflows/go-ci.yml)).
 - **Web CI** green when present (frontend build/lint for `web/`).
 - Deployed engine URL reachable over HTTPS with `GET /healthz` → `{"status":"ok"}`.
-- `EVAL_TOKEN` set on the **server**; QA holds the same value for manual `POST /eval/ticks` curl (`Authorization: Bearer …`). `run_evals.py` does not take a token flag.
-- `evals/run_evals.py` and `evals/public_cases.json` present; run from the `evals/` directory (default `--cases public_cases.json`).
+- `POST /eval/ticks` reachable without `Authorization` (public API per updated hackathon spec). **Blocked on `main` until** the backend PR lands that removes eval `BearerAuth` (`internal/server/server.go`), updates `api/openapi.yaml` / `TestEvalTicksAuth`, and drops `EVAL_TOKEN` for `/eval/ticks`.
+- `evals/public_cases.json` in this repo; `evals/run_evals.py` from the spec pack (see §4.3). Run from an `evals/` directory that contains both (default `--cases public_cases.json`).
 
 ### 1.6 Exit / Go–No-Go criteria (before **12:10 UTC-3** = 15:10 UTC)
 
@@ -87,7 +87,7 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 | **OpenAPI** | Machine-readable contract, `/docs` | — | `GET /openapi.yaml`, `/docs`; schema matches validation | #14 |
 | **1 — Daily** | Price + `1day` indicators, `all`/`any`, `backtest?days=30` | `D01–D13` (`--only daily`) | US trading days vs crypto/forex calendar; exclude today; nested logic; multi-symbol | #13 |
 | **2 — Stream** | WebSocket prices, one alert per crossing, public URL | `S01–S05` (`--only stream`) | Live forex/crypto Saturday; not REST polling; `triggered_at` = tick/candle time | #12 |
-| **2 — Eval ticks** | Same pipeline as WS; Bearer auth | Part of stream section | `401` without Bearer; out-of-order batch `400` all-or-nothing; `EVAL:` no WS | #12 |
+| **2 — Eval ticks** | Same pipeline as WS; public endpoint | Part of stream section | No `Authorization` header → `200` on valid batch; out-of-order batch `400` all-or-nothing; `EVAL:` no WS | #12 |
 | **3 — Restart** | Rules survive; no dup alerts; WS ≤ 30 s | `R01–R03` (`--save-state` / `--after-restart`) | Real `kill -9`; `EVAL:` state survives | #12 |
 | **4 — Stream indicators** | Candles `1min`/`5min`/`1h`; incremental indicators ≤ 0.5% | Hidden + `EVAL:` scenarios | Warm-up `/time_series` vs no warm-up on `EVAL:`; `macd`/`bbands` `output` | #13 |
 | **5 — Scale** | Per-symbol rule index; < 1 s latency; bounded memory | Hidden load | Burst ticks; `go test -race`; no `SQLITE_BUSY` in logs | #13 |
@@ -105,7 +105,7 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 **Conventions**
 
 - **Base URL** = `$URL` (local `http://localhost:8080` or public HTTPS).
-- **Eval auth**: `Authorization: Bearer $EVAL_TOKEN`.
+- **`POST /eval/ticks`**: no `Authorization` header required (public).
 - **User paths**: `/users/{user_id}/...` — no cross-user data leakage.
 - Errors: HTTP status as stated; body always `{"error":"<message>"}` with JSON field path where applicable.
 
@@ -129,8 +129,8 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 | ID | Priority | Preconditions | Steps | Expected result |
 | --- | --- | --- | --- | --- |
 | S-API-01 | P0 | Live WS + engine up | `cd evals && python3 run_evals.py --url $URL --only stream` | `S01–S05` pass (script waits ~`--stream-wait` + 30s). Manual eval ticks: [`test-scenarios.md`](test-scenarios.md). |
-| S-API-02 | P0 | Engine up | `POST /eval/ticks` with `{"ticks":[]}` and **no** `Authorization` | `401` `{"error":"unauthorized"}`. |
-| S-API-03 | P0 | Engine up | `POST /eval/ticks` with invalid Bearer | `401`. |
+| S-API-02 | P0 | Engine up | `POST /eval/ticks` with valid body (e.g. `{"ticks":[]}`) and **no** `Authorization` header | `200 OK` (e.g. `{"accepted":0}` for empty batch). |
+| S-API-03 | — | — | *(Retired — Bearer auth removed from hackathon spec)* | — |
 | S-API-04 | P0 | Rule on `EVAL:A`; prior tick at `T0` | Batch: valid tick `T1`, then out-of-order `T0.5` | `400`; `error` cites tick index/path; **no** alerts from batch; prior state unchanged (all-or-nothing). |
 | S-API-05 | P0 | Always-true price rule on `EVAL:A` | Send ticks while condition stays true | Exactly **one** alert; none while condition remains true. |
 | S-API-06 | P0 | Rule was true, then false, then true again | Sequence of ticks | Second transition fires **one** new alert (re-arm). |
@@ -232,7 +232,6 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 
 ```bash
 cd /path/to/hackathon-2026-12-12
-export EVAL_TOKEN='your-eval-token'
 export TWELVEDATA_API_KEY='your-key'   # when daily/stream levels wired
 go run . migrate
 go run . serve
@@ -255,12 +254,14 @@ make fmt vet test
 Validation cases from repo (subset of V01–V08):
 
 ```bash
-go test -race ./internal/server/ -run 'TestPublicValidationCases|TestValidationExtras|TestCRUD|TestEvalTicksAuth|TestBacktestStreamIntradayRejected'
+go test -race ./internal/server/ -run 'TestPublicValidationCases|TestValidationExtras|TestCRUD|TestBacktestStreamIntradayRejected'
 ```
 
 ### 4.3 Public eval runner (`evals/run_evals.py`)
 
-Run from `evals/` so the default `--cases public_cases.json` resolves. Python 3.8+, stdlib only. **CLI flags** (no `--token`; stream cases use live WebSocket, not `POST /eval/ticks`):
+This repository includes [`evals/public_cases.json`](../evals/public_cases.json) only; `run_evals.py` ships with the hackathon spec pack. Place the script in `evals/` beside `public_cases.json`, or `cd` to the spec pack’s `evals/` and pass `--cases` / an absolute path to this repo’s `public_cases.json`.
+
+Run from an `evals/` directory so the default `--cases public_cases.json` resolves. Python 3.8+, stdlib only. **CLI flags** (no `--token`; stream cases use live WebSocket, not `POST /eval/ticks`):
 
 | Flag | Required | Default | Purpose |
 | --- | --- | --- | --- |
@@ -298,11 +299,11 @@ Optional flags (examples):
 python3 run_evals.py --url https://your-engine.example.com --cases public_cases.json --stream-wait 60 --user eval-qa-1
 ```
 
-Manual `POST /eval/ticks` checks use **server** env `EVAL_TOKEN` and curl `Authorization: Bearer $EVAL_TOKEN` — see [`test-scenarios.md`](test-scenarios.md).
+Manual `POST /eval/ticks` checks (no `Authorization` header) — see [`test-scenarios.md`](test-scenarios.md).
 
 ### 4.4 Level 3 restart sequence
 
-Matches the script docstring: save state during a run that executes stream, `kill -9`, restart, then `--after-restart`.
+Requires `run_evals.py` from the spec pack (§4.3). Matches the script docstring: save state during a run that executes stream, `kill -9`, restart, then `--after-restart`.
 
 ```bash
 cd evals
@@ -333,13 +334,8 @@ python3 run_evals.py --url https://your-engine.example.com --after-restart state
 ### 4.5 Manual spot checks (curl)
 
 ```bash
-# Unauthorized eval
+# Public eval ticks (no Authorization header)
 curl -sS -o /tmp/out -w '%{http_code}\n' -X POST "$URL/eval/ticks" \
-  -H 'Content-Type: application/json' -d '{"ticks":[]}'
-
-# Authorized empty batch
-curl -sS -X POST "$URL/eval/ticks" \
-  -H "Authorization: Bearer $EVAL_TOKEN" \
   -H 'Content-Type: application/json' -d '{"ticks":[]}'
 
 # OpenAPI
@@ -362,4 +358,4 @@ curl -sS "$URL/openapi.yaml" | head
 
 ---
 
-*Document version: aligned with `evals/run_evals.py` CLI (`--url`, `--cases`, `--only`, `--stream-wait`, `--user`, `--save-state`, `--after-restart`) and foundation API through PR #10.*
+*Document version: `run_evals.py` CLI per hackathon spec pack (`--url`, `--cases`, `--only`, `--stream-wait`, `--user`, `--save-state`, `--after-restart`); cases file in-repo at `evals/public_cases.json`. Public `/eval/ticks` per updated spec — requires matching backend PR on `main`.*
