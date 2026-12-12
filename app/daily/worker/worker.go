@@ -16,6 +16,7 @@ import (
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
 	"github.com/carpick/hackathon-2026-12-12/app/indicators"
 	"github.com/carpick/hackathon-2026-12-12/internal/ids"
+	"github.com/carpick/hackathon-2026-12-12/internal/timefmt"
 	"github.com/carpick/hackathon-2026-12-12/internal/twelvedata"
 )
 
@@ -110,13 +111,29 @@ func (w *Worker) tick(ctx context.Context) error {
 	}
 	needs := collectNeeds(rules)
 	ordered := prioritizeNeeds(needs, w.cfg.Now(), w.lastFetched)
+	// Needs are started in priority order; up to Concurrency fetches run at once
+	// (the Twelve Data client enforces the per-minute credit budget).
+	sem := make(chan struct{}, w.cfg.Concurrency)
+	var wg sync.WaitGroup
 	for _, need := range ordered {
-		if err := w.refresh(ctx, need); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			w.log.Debug("refresh", "need", need.Key(), "err", err)
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return ctx.Err()
 		}
+		wg.Add(1)
+		go func(need DataNeed) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := w.refresh(ctx, need); err != nil && ctx.Err() == nil {
+				w.log.Debug("refresh", "need", need.Key(), "err", err)
+			}
+		}(need)
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	for _, pr := range rules {
 		switch pr.Rule.Mode {
@@ -259,12 +276,12 @@ func (w *Worker) evalDailyRule(ctx context.Context, pr parsedRule) {
 		}
 		fieldPaths := dailysvc.CollectFieldPaths(pr.Condition)
 		fields := w.cachedFields(sym, fieldPaths)
-		cur, err := buildEvalContext(pr.Condition, sym, candles, date)
+		cur, err := backtest.BuildContext(pr.Condition, candles, date)
 		if err != nil {
 			continue
 		}
 		dailysvc.MergeEvalContext(cur, fields)
-		prev, err := buildEvalContext(pr.Condition, sym, candles, prevDate)
+		prev, err := backtest.BuildContext(pr.Condition, candles, prevDate)
 		if err != nil {
 			continue
 		}
@@ -274,7 +291,7 @@ func (w *Worker) evalDailyRule(ctx context.Context, pr parsedRule) {
 		st, have, _ := w.repo.GetRuleState(ctx, pr.Rule.RuleID, sym)
 		wasMatched := have && st.Matched
 		if fired && !wasMatched {
-			values, _ := json.Marshal(map[string]any{"price": cur["price"]})
+			values, _ := json.Marshal(backtest.SnapshotValues(pr.Condition, cur))
 			if err := w.persistDailyFiring(ctx, pr, sym, date, values, true); err != nil {
 				w.log.Debug("daily alert", "err", err)
 				continue
@@ -287,15 +304,38 @@ func (w *Worker) evalDailyRule(ctx context.Context, pr parsedRule) {
 	}
 }
 
-func (w *Worker) persistDailyFiring(ctx context.Context, pr parsedRule, sym, triggeredAt string, values json.RawMessage, matched bool) error {
+// dailyTriggeredAt renders a daily bar date (YYYY-MM-DD) as an RFC 3339 UTC timestamp
+// (bar date at 00:00 UTC) so /alerts uses one timestamp format for every mode.
+func dailyTriggeredAt(date string) string {
+	t, err := time.Parse("2006-01-02", date)
+	if err != nil {
+		return date
+	}
+	return timefmt.FormatUTC(t)
+}
+
+// detectedAt is stamped inside the write transaction: the single writer connection
+// serializes commits, so detected_at order matches visibility order for `since` polling.
+func (w *Worker) detectedAt(triggered time.Time) string {
+	now := w.cfg.Now().UTC()
+	if now.Before(triggered) {
+		now = triggered
+	}
+	return timefmt.FormatUTC(now)
+}
+
+func (w *Worker) persistDailyFiring(ctx context.Context, pr parsedRule, sym, date string, values json.RawMessage, matched bool) error {
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	detected := w.cfg.Now().UTC().Format(time.RFC3339)
-	alertID := ids.AlertID(pr.Rule.RuleID, sym, triggeredAt)
+	triggeredAt := dailyTriggeredAt(date)
+	triggeredT, _ := timefmt.ParseRFC3339(triggeredAt)
+	detected := w.detectedAt(triggeredT)
+	// alert_id stays keyed on the bar date for stable dedupe across versions.
+	alertID := ids.AlertID(pr.Rule.RuleID, sym, date)
 	_, err = tx.ExecContext(ctx, `
 INSERT OR IGNORE INTO alerts (alert_id, rule_id, user_id, symbol, triggered_at, detected_at, values_json)
 VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -307,7 +347,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	if matched {
 		m = 1
 	}
-	now := w.cfg.Now().UTC().Format(time.RFC3339)
+	now := timefmt.FormatUTC(w.cfg.Now())
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO rule_states (rule_id, symbol, matched, updated_at)
 VALUES (?, ?, ?, ?)
@@ -369,8 +409,8 @@ func (w *Worker) emitNewsAlert(ctx context.Context, pr parsedRule, sym string, a
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	triggered := art.PublishedAt.UTC().Format(time.RFC3339)
-	detected := w.cfg.Now().UTC().Format(time.RFC3339)
+	triggered := timefmt.FormatUTC(art.PublishedAt)
+	detected := w.detectedAt(art.PublishedAt.UTC())
 	alertID := ids.NewsAlertID(pr.Rule.RuleID, sym, art.Key)
 	values, _ := json.Marshal(map[string]any{
 		"title":   art.Title,
@@ -388,7 +428,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	_, err = tx.ExecContext(ctx, `
 INSERT OR IGNORE INTO seen_news (rule_id, symbol, news_key, published_at, seen_at)
 VALUES (?, ?, ?, ?, ?)`,
-		pr.Rule.RuleID, sym, art.Key, triggered, now.Format(time.RFC3339))
+		pr.Rule.RuleID, sym, art.Key, triggered, timefmt.FormatUTC(now))
 	if err != nil {
 		return err
 	}
@@ -407,83 +447,4 @@ func (w *Worker) cachedFields(sym string, paths []string) engine.EvalContext {
 		}
 	}
 	return out
-}
-
-func buildEvalContext(cond engine.Condition, symbol string, candles []indicators.Candle, date string) (engine.EvalContext, error) {
-	ctx := engine.EvalContext{}
-	for _, c := range candles {
-		if c.Datetime == date {
-			ctx["price"] = c.Close
-			break
-		}
-	}
-	if _, ok := ctx["price"]; !ok {
-		return ctx, nil
-	}
-	var walk func(engine.Condition) error
-	walk = func(c engine.Condition) error {
-		if c.News != nil {
-			return nil
-		}
-		if c.Comparison {
-			if err := addIndicatorOperands(c.Left, candles, date, ctx); err != nil {
-				return err
-			}
-			return addIndicatorOperands(c.Right, candles, date, ctx)
-		}
-		for _, ch := range c.All {
-			if err := walk(ch); err != nil {
-				return err
-			}
-		}
-		for _, ch := range c.Any {
-			if err := walk(ch); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return ctx, walk(cond)
-}
-
-func addIndicatorOperands(raw json.RawMessage, candles []indicators.Candle, date string, ctx engine.EvalContext) error {
-	op, err := engine.ParseOperand(raw)
-	if err != nil {
-		return err
-	}
-	if op.Indicator == nil || op.Indicator.Interval != "1day" {
-		return nil
-	}
-	v, ok := indicators.ValueAtDate(candles, *op.Indicator, date)
-	if !ok {
-		return nil
-	}
-	key := "indicator:" + op.Indicator.Name + ":" + op.Indicator.Interval + ":" + itoa(op.Indicator.TimePeriod)
-	if op.Indicator.Output != nil {
-		key += ":" + *op.Indicator.Output
-	}
-	ctx[key] = v
-	return nil
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }

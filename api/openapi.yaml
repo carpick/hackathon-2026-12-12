@@ -100,6 +100,8 @@ paths:
         schema:
           type: integer
           default: 30
+          minimum: 1
+          maximum: 1000
     get:
       summary: Backtest rule over recent trading days
       responses:
@@ -250,8 +252,10 @@ components:
         symbol:
           type: string
         triggered_at:
+          description: RFC 3339 UTC. Stream - tick time; daily - bar date at 00:00Z; news - article publish time.
           type: string
         detected_at:
+          description: RFC 3339 UTC, stamped when the alert is committed and never before triggered_at, so new alerts do not appear behind a `since` cursor.
           type: string
         values:
           type: object

@@ -97,13 +97,15 @@ func (r *Repository) CommitBatch(ctx context.Context, tx *sql.Tx, batch PersistB
 		if rs.Matched {
 			matched = 1
 		}
+		// Skip rules deleted while this write was queued (no orphan rule_states).
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO rule_states (rule_id, symbol, matched, updated_at)
-			VALUES (?, ?, ?, ?)
+			SELECT ?, ?, ?, ?
+			WHERE EXISTS (SELECT 1 FROM rules WHERE rule_id = ?)
 			ON CONFLICT(rule_id, symbol) DO UPDATE SET
 				matched = excluded.matched,
 				updated_at = excluded.updated_at`,
-			rs.RuleID, rs.Symbol, matched, rs.UpdatedAt,
+			rs.RuleID, rs.Symbol, matched, rs.UpdatedAt, rs.RuleID,
 		); err != nil {
 			return err
 		}

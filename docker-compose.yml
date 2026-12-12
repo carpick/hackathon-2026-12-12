@@ -8,6 +8,10 @@ services:
       PORT: "8080"
       DB_PATH: /data/alerts.db
       LOG_LEVEL: info
+      # Passed through from the host shell / .env (empty = feature disabled).
+      TWELVEDATA_API_KEY: ${TWELVEDATA_API_KEY:-}
+      TWELVEDATA_CREDIT_LIMIT: ${TWELVEDATA_CREDIT_LIMIT:-610}
+      EVAL_TOKEN: ${EVAL_TOKEN:-}
     volumes:
       - alert-data:/data
 

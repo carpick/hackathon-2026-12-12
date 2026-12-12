@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -11,6 +12,9 @@ import (
 	"github.com/carpick/hackathon-2026-12-12/internal/timefmt"
 	"github.com/gin-gonic/gin"
 )
+
+// maxTicksBody caps a POST /eval/ticks batch.
+const maxTicksBody = 16 << 20
 
 type Controller struct {
 	svc *stream.Service
@@ -31,8 +35,13 @@ type tickJSON struct {
 }
 
 func (c *Controller) PostTicks(ctx *gin.Context) {
-	body, err := io.ReadAll(ctx.Request.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(ctx.Writer, ctx.Request.Body, maxTicksBody))
 	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			ctx.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body too large"})
+			return
+		}
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "could not read body"})
 		return
 	}

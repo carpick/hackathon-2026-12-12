@@ -98,7 +98,7 @@ func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHist
 
 	if before := twelvedata.DayBefore(fullHistory, window[0].Datetime); before != "" {
 		var err error
-		prev, err = buildContext(cond, sym, fullHistory, before)
+		prev, err = BuildContext(cond, fullHistory, before)
 		if err != nil {
 			return nil, err
 		}
@@ -110,7 +110,7 @@ func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHist
 	}
 
 	for _, bar := range window {
-		cur, err := buildContext(cond, sym, fullHistory, bar.Datetime)
+		cur, err := BuildContext(cond, fullHistory, bar.Datetime)
 		if err != nil {
 			return nil, err
 		}
@@ -124,7 +124,7 @@ func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHist
 			out = append(out, Alert{
 				Symbol:      sym,
 				TriggeredAt: bar.Datetime,
-				Values:      snapshotValues(cond, cur),
+				Values:      SnapshotValues(cond, cur),
 			})
 			matched = true
 		}
@@ -137,7 +137,9 @@ func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHist
 	return out, nil
 }
 
-func buildContext(cond engine.Condition, symbol string, candles []indicators.Candle, date string) (engine.EvalContext, error) {
+// BuildContext builds the evaluation context (price + 1day indicators) for the bar on date.
+// Shared by /backtest and the live daily scheduler so both resolve identical context keys.
+func BuildContext(cond engine.Condition, candles []indicators.Candle, date string) (engine.EvalContext, error) {
 	ctx := engine.EvalContext{}
 	// Price = close on date.
 	for _, c := range candles {
@@ -193,7 +195,8 @@ func addIndicatorOperands(raw json.RawMessage, candles []indicators.Candle, date
 	return nil
 }
 
-func snapshotValues(cond engine.Condition, cur engine.EvalContext) map[string]any {
+// SnapshotValues returns price plus every indicator value referenced by cond.
+func SnapshotValues(cond engine.Condition, cur engine.EvalContext) map[string]any {
 	values := map[string]any{}
 	if _, ok := cur["price"]; ok {
 		values["price"] = cur["price"]

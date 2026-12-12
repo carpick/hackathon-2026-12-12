@@ -33,7 +33,7 @@ type RuleResponse struct {
 func (s *Service) Create(ctx context.Context, userID string, body []byte) (string, error) {
 	in, _, mode, err := engine.ValidateCreateRule(body)
 	if err != nil {
-		return "", err
+		return "", validationError(err.Error())
 	}
 	ruleID, err := ids.NewRuleID()
 	if err != nil {

@@ -30,6 +30,9 @@ func ValidateCreateRule(raw []byte) (CreateRuleInput, Condition, string, error) 
 	if err := validateIntervalMix(cond); err != nil {
 		return CreateRuleInput{}, Condition{}, "", err
 	}
+	if err := validateCreateLimits(cond); err != nil {
+		return CreateRuleInput{}, Condition{}, "", err
+	}
 	mode := ClassifyMode(cond)
 	return in, cond, mode, nil
 }
@@ -157,12 +160,19 @@ func validateComparison(path string, raw json.RawMessage, m map[string]json.RawM
 	if err := validateOperand(path+".right", cmp.Right); err != nil {
 		return Condition{}, err
 	}
-	return Condition{
+	out := Condition{
 		Comparison: true,
 		Left:       cmp.Left,
 		Op:         cmp.Op,
 		Right:      cmp.Right,
-	}, nil
+	}
+	if l, ok := compileOperand(cmp.Left); ok {
+		out.leftC = l
+	}
+	if r, ok := compileOperand(cmp.Right); ok {
+		out.rightC = r
+	}
+	return out, nil
 }
 
 func validateOperand(path string, raw json.RawMessage) error {
@@ -256,8 +266,8 @@ func validateIndicator(path string, raw json.RawMessage) error {
 			}
 		}
 	case "bbands":
-		if ind.TimePeriod <= 0 {
-			return fmt.Errorf("%s.time_period: must be greater than 0", path)
+		if err := validatePeriod(path, ind.TimePeriod); err != nil {
+			return err
 		}
 		if ind.SD < 0 || (ind.SD != 0 && !ValidatedNumeric(ind.SD)) {
 			return fmt.Errorf("%s.sd: must be a positive number", path)
@@ -276,8 +286,71 @@ func validateIndicator(path string, raw json.RawMessage) error {
 			}
 		}
 	default:
-		if ind.TimePeriod <= 0 {
-			return fmt.Errorf("%s.time_period: must be greater than 0", path)
+		if err := validatePeriod(path, ind.TimePeriod); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validatePeriod(path string, p int) error {
+	if p <= 0 {
+		return fmt.Errorf("%s.time_period: must be greater than 0", path)
+	}
+	return nil
+}
+
+// MaxIndicatorPeriod bounds indicator periods so warm-up fits the stream close ring
+// (1000 bars) and backtest history requests stay within Twelve Data's outputsize.
+const MaxIndicatorPeriod = 500
+
+// validateCreateLimits applies checks that only gate new rules. They are kept out of
+// ParseStoredCondition so rules already in the database keep loading at startup.
+func validateCreateLimits(c Condition) error {
+	if c.Comparison {
+		if err := indicatorLimits("condition.left", c.Left); err != nil {
+			return err
+		}
+		return indicatorLimits("condition.right", c.Right)
+	}
+	for _, ch := range c.All {
+		if err := validateCreateLimits(ch); err != nil {
+			return err
+		}
+	}
+	for _, ch := range c.Any {
+		if err := validateCreateLimits(ch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func indicatorLimits(path string, raw json.RawMessage) error {
+	op, err := ParseOperand(raw)
+	if err != nil || op.Indicator == nil {
+		return nil
+	}
+	ind := *op.Indicator
+	path += ".indicator"
+	switch ind.Name {
+	case "macd":
+		_, s, sig := MACDPeriods(ind)
+		if s > MaxIndicatorPeriod || sig > MaxIndicatorPeriod {
+			return fmt.Errorf("%s: macd periods must be at most %d", path, MaxIndicatorPeriod)
+		}
+	case "bbands":
+		if ind.TimePeriod > MaxIndicatorPeriod {
+			return fmt.Errorf("%s.time_period: must be at most %d", path, MaxIndicatorPeriod)
+		}
+	default:
+		if ind.TimePeriod > MaxIndicatorPeriod {
+			return fmt.Errorf("%s.time_period: must be at most %d", path, MaxIndicatorPeriod)
+		}
+		// Only multi-series indicators have outputs; any other value builds a context
+		// key nothing computes, so the rule could never fire.
+		if ind.Output != nil && *ind.Output != "" {
+			return fmt.Errorf("%s.output: not supported for %s (only macd and bbands have outputs)", path, ind.Name)
 		}
 	}
 	return nil

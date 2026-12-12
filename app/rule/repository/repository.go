@@ -145,8 +145,15 @@ func scanRules(rows *sql.Rows) ([]Rule, error) {
 	return out, rows.Err()
 }
 
+// Delete removes a rule and its per-rule state (edge-trigger state, seen news) in one
+// transaction. Alerts are kept as history.
 func (r *Repository) Delete(ctx context.Context, userID, ruleID string) error {
-	res, err := r.writer.ExecContext(ctx, `DELETE FROM rules WHERE rule_id = ? AND user_id = ?`, ruleID, userID)
+	tx, err := r.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM rules WHERE rule_id = ? AND user_id = ?`, ruleID, userID)
 	if err != nil {
 		return err
 	}
@@ -157,5 +164,18 @@ func (r *Repository) Delete(ctx context.Context, userID, ruleID string) error {
 	if n == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `DELETE FROM rule_states WHERE rule_id = ?`, ruleID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM seen_news WHERE rule_id = ?`, ruleID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DeleteByID removes a rule regardless of owner (compensation when wiring a just-created
+// rule into the stream index fails).
+func (r *Repository) DeleteByID(ctx context.Context, ruleID string) error {
+	_, err := r.writer.ExecContext(ctx, `DELETE FROM rules WHERE rule_id = ?`, ruleID)
+	return err
 }

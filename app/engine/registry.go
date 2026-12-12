@@ -100,13 +100,14 @@ func opCrossesBelow(leftPrev, leftCur, rightPrev, rightCur float64) bool {
 	return leftPrev >= rightPrev && leftCur < rightCur
 }
 
-func evalCompare(leftRaw, rightRaw json.RawMessage, op string, prev, cur EvalContext) bool {
+func evalCompare(cond Condition, prev, cur EvalContext) bool {
+	op := cond.Op
 	fn, ok := operators[op]
 	if !ok {
 		return false
 	}
-	leftPrev, leftCur, lok := resolveOperandPair(leftRaw, prev, cur)
-	rightPrev, rightCur, rok := resolveOperandPair(rightRaw, prev, cur)
+	leftPrev, leftCur, lok := resolveSide(cond.leftC, cond.Left, prev, cur)
+	rightPrev, rightCur, rok := resolveSide(cond.rightC, cond.Right, prev, cur)
 	if !lok || !rok {
 		return false
 	}
@@ -117,6 +118,25 @@ func evalCompare(leftRaw, rightRaw json.RawMessage, op string, prev, cur EvalCon
 		leftPrev, rightPrev = leftCur, rightCur
 	}
 	return fn(leftPrev, leftCur, rightPrev, rightCur)
+}
+
+// resolveSide uses the pre-compiled operand when present (hot path), otherwise parses raw.
+func resolveSide(c *compiledOperand, raw json.RawMessage, prev, cur EvalContext) (float64, float64, bool) {
+	if c == nil {
+		return resolveOperandPair(raw, prev, cur)
+	}
+	curV, ok := c.resolve(cur)
+	if !ok {
+		return 0, 0, false
+	}
+	if prev == nil {
+		return curV, curV, true
+	}
+	prevV, ok := c.resolve(prev)
+	if !ok {
+		return 0, 0, false
+	}
+	return prevV, curV, true
 }
 
 func resolveOperandPair(raw json.RawMessage, prev, cur EvalContext) (float64, float64, bool) {
@@ -165,7 +185,7 @@ func Eval(cond Condition, prev, cur EvalContext) bool {
 		return false
 	}
 	if cond.Comparison {
-		return evalCompare(cond.Left, cond.Right, cond.Op, prev, cur)
+		return evalCompare(cond, prev, cur)
 	}
 	return false
 }

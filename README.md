@@ -31,8 +31,11 @@ go run . migrate
 - `GET /openapi.yaml`, `GET /docs`
 - `POST /users/{user_id}/rules`, `GET`, `DELETE`
 - `GET /users/{user_id}/alerts?since=<RFC3339>`
-- `GET /users/{user_id}/rules/{rule_id}/backtest?days=30` (daily / price-only stream; full logic in later issues)
+- `GET /users/{user_id}/rules/{rule_id}/backtest?days=30` (daily / price-only stream; `days` ≤ 1000)
 - `POST /eval/ticks` (Bearer `EVAL_TOKEN`; synchronous all-or-nothing tick ingestion)
+
+Limits: rule bodies ≤ 1 MiB and tick batches ≤ 16 MiB (`413` above); indicator periods ≤ 500 for new rules.
+Alert `triggered_at` / `detected_at` are RFC 3339 UTC with milliseconds in every mode; `detected_at` is stamped at commit.
 
 ## Development
 

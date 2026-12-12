@@ -8,6 +8,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	alertrepo "github.com/carpick/hackathon-2026-12-12/app/alert/repository"
@@ -24,19 +25,22 @@ type Service struct {
 	alertRepo *alertrepo.Repository
 	ruleRepo  *rulerepo.Repository
 
-	index   indexHolder
-	shards  []*shard
-	commit  *committer
-	evalMu  sync.Mutex
-	nowFunc func() time.Time
-	warmup  WarmupFetcher
+	index  indexHolder
+	shards []*shard
+	commit *committer
+	evalMu sync.Mutex
+	clock  atomic.Pointer[func() time.Time]
+	warmup WarmupFetcher
 
 	indexMu     sync.RWMutex
 	subscribers []func(live map[string]struct{})
 
-	warmupStop  chan struct{}
-	warmupQueue chan string
-	warmupWG    sync.WaitGroup
+	warmupStop    chan struct{}
+	warmupSignal  chan struct{}
+	warmupMu      sync.Mutex
+	warmupPending map[string]struct{}
+	warmupOrder   []string
+	warmupWG      sync.WaitGroup
 }
 
 func NewService(log *slog.Logger, stateRepo stateStore, alertRepo *alertrepo.Repository, ruleRepo *rulerepo.Repository) *Service {
@@ -45,20 +49,38 @@ func NewService(log *slog.Logger, stateRepo stateStore, alertRepo *alertrepo.Rep
 		stateRepo: stateRepo,
 		alertRepo: alertRepo,
 		ruleRepo:  ruleRepo,
-		nowFunc:   time.Now,
 	}
+	s.SetClock(time.Now)
 	s.shards = make([]*shard, shardCount)
 	for i := range s.shards {
 		s.shards[i] = newShard()
 	}
-	s.commit = newCommitter(stateRepo, alertRepo, log)
+	s.commit = newCommitter(stateRepo, alertRepo, log, s.now)
 	s.warmupStop = make(chan struct{})
-	s.warmupQueue = make(chan string, 256)
+	s.warmupSignal = make(chan struct{}, 1)
+	s.warmupPending = make(map[string]struct{})
 	return s
 }
 
 func (s *Service) SetClock(f func() time.Time) {
-	s.nowFunc = f
+	s.clock.Store(&f)
+}
+
+func (s *Service) now() time.Time {
+	return (*s.clock.Load())().UTC()
+}
+
+// stampDetected sets detected_at at commit time. Every write goes through the single
+// writer connection, so commit order equals detected_at order and `since` pollers never
+// see an alert appear behind their cursor. detected_at is never before triggered_at.
+func stampDetected(alerts []alertrepo.Alert, now time.Time) {
+	for i := range alerts {
+		d := now
+		if trig, err := timefmt.ParseRFC3339(alerts[i].TriggeredAt); err == nil && d.Before(trig) {
+			d = trig
+		}
+		alerts[i].DetectedAt = timefmt.FormatUTC(d)
+	}
 }
 
 // Bootstrap loads stream rules and persisted state before serving traffic.
@@ -184,6 +206,8 @@ func (s *Service) OnRuleDeleted(ctx context.Context, ruleID string) error {
 	for _, sh := range s.shards {
 		sh.removeRule(ruleID)
 	}
+	// Drop queued (not yet committed) live writes so they cannot resurrect rule_states.
+	s.commit.dropRule(ruleID)
 	if err := s.stateRepo.DeleteRuleStatesByRuleID(ctx, ruleID); err != nil {
 		return err
 	}
@@ -200,14 +224,21 @@ func (s *Service) ProcessEvalBatch(ctx context.Context, ticks []Tick) (int, erro
 		return 0, err
 	}
 	idx := s.index.load()
-	now := s.nowFunc().UTC()
+	now := s.now()
 
-	shardSnaps := make(map[int]shardSnapshot)
+	// Snapshot only the symbols in this batch: a rollback must not touch state that
+	// concurrent live ticks wrote for other symbols sharing the same shard.
+	bySym := make(map[int]map[string]struct{})
 	for _, tick := range ticks {
 		si := shardFor(tick.Symbol)
-		if _, ok := shardSnaps[si]; !ok {
-			shardSnaps[si] = s.shards[si].snapshot()
+		if bySym[si] == nil {
+			bySym[si] = make(map[string]struct{})
 		}
+		bySym[si][tick.Symbol] = struct{}{}
+	}
+	shardSnaps := make(map[int]shardSnapshot, len(bySym))
+	for si, syms := range bySym {
+		shardSnaps[si] = s.shards[si].snapshot(syms)
 	}
 
 	var results []tickResult
@@ -224,15 +255,18 @@ func (s *Service) ProcessEvalBatch(ctx context.Context, ticks []Tick) (int, erro
 
 	err := s.stateRepo.WithTx(ctx, func(tx *sql.Tx) error {
 		var batch streamrepo.PersistBatch
+		var alerts []alertrepo.Alert
 		for _, res := range results {
 			if res.symbolUpdate != nil {
 				batch.Symbols = append(batch.Symbols, *res.symbolUpdate)
 			}
 			batch.RuleState = append(batch.RuleState, res.ruleUpdates...)
-			for _, a := range res.alerts {
-				if _, err := insertAlertTx(ctx, tx, a); err != nil {
-					return err
-				}
+			alerts = append(alerts, res.alerts...)
+		}
+		stampDetected(alerts, s.now())
+		for _, a := range alerts {
+			if _, err := insertAlertTx(ctx, tx, a); err != nil {
+				return err
 			}
 		}
 		return s.stateRepo.CommitBatch(ctx, tx, batch)
@@ -247,7 +281,7 @@ func (s *Service) ProcessEvalBatch(ctx context.Context, ticks []Tick) (int, erro
 // ProcessLiveTick feeds the live WebSocket path (group-committed persistence).
 func (s *Service) ProcessLiveTick(tick Tick) {
 	idx := s.index.load()
-	now := s.nowFunc().UTC()
+	now := s.now()
 	res := s.shards[shardFor(tick.Symbol)].processSync(tick, idx, now)
 	s.commit.enqueue(res)
 }

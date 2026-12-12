@@ -1,7 +1,7 @@
 package controller
 
 import (
-	"io"
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -24,30 +24,40 @@ func New(log *slog.Logger, svc *service.Service, repo *repository.Repository, st
 
 func (c *Controller) Create(ctx *gin.Context) {
 	userID := ctx.Param("user_id")
-	body, err := io.ReadAll(ctx.Request.Body)
-	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": "could not read body"})
+	body, ok := readBody(ctx, maxRuleBody)
+	if !ok {
 		return
 	}
 	ruleID, err := c.svc.Create(ctx.Request.Context(), userID, body)
 	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		if service.IsValidation(err) {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.log.Error("create rule", "err", err)
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
 	if c.stream != nil && c.repo != nil {
-		rule, err := c.repo.GetByID(ctx.Request.Context(), ruleID)
-		if err != nil {
-			c.log.Error("stream index: load created rule", "err", err, "rule_id", ruleID)
-			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
-			return
-		}
-		if err := c.stream.OnRuleCreated(ctx.Request.Context(), rule); err != nil {
+		if err := c.indexCreated(ctx, ruleID); err != nil {
+			// The rule is not live: remove it so a client retry cannot create a duplicate.
 			c.log.Error("stream index: on create", "err", err, "rule_id", ruleID)
+			if derr := c.repo.DeleteByID(context.Background(), ruleID); derr != nil {
+				c.log.Error("stream index: rollback created rule", "err", derr, "rule_id", ruleID)
+			}
 			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 			return
 		}
 	}
 	ctx.JSON(http.StatusCreated, gin.H{"rule_id": ruleID})
+}
+
+func (c *Controller) indexCreated(ctx *gin.Context, ruleID string) error {
+	rule, err := c.repo.GetByID(ctx.Request.Context(), ruleID)
+	if err != nil {
+		return err
+	}
+	return c.stream.OnRuleCreated(ctx.Request.Context(), rule)
 }
 
 func (c *Controller) List(ctx *gin.Context) {

@@ -16,13 +16,13 @@ type committer struct {
 	repo      stateStore
 	alertRepo *alertrepo.Repository
 	log       *slog.Logger
+	now       func() time.Time
 
 	mu      sync.Mutex
 	pending persistAccum
 
-	notify chan struct{}
-	stop   chan struct{}
-	wg     sync.WaitGroup
+	stop chan struct{}
+	wg   sync.WaitGroup
 }
 
 type persistAccum struct {
@@ -36,17 +36,24 @@ type rulePersistKey struct {
 	symbol string
 }
 
-func newCommitter(repo stateStore, alert *alertrepo.Repository, log *slog.Logger) *committer {
+func newPersistAccum() persistAccum {
+	return persistAccum{
+		symbols: make(map[string]streamrepo.SymbolState),
+		rules:   make(map[rulePersistKey]streamrepo.RuleState),
+	}
+}
+
+func newCommitter(repo stateStore, alert *alertrepo.Repository, log *slog.Logger, now func() time.Time) *committer {
+	if now == nil {
+		now = func() time.Time { return time.Now().UTC() }
+	}
 	c := &committer{
 		repo:      repo,
 		alertRepo: alert,
 		log:       log,
-		notify:    make(chan struct{}, 1),
+		now:       now,
 		stop:      make(chan struct{}),
-		pending: persistAccum{
-			symbols: make(map[string]streamrepo.SymbolState),
-			rules:   make(map[rulePersistKey]streamrepo.RuleState),
-		},
+		pending:   newPersistAccum(),
 	}
 	c.wg.Add(1)
 	go c.loop()
@@ -63,10 +70,24 @@ func (c *committer) enqueue(res tickResult) {
 	}
 	c.pending.alerts = append(c.pending.alerts, res.alerts...)
 	c.mu.Unlock()
-	select {
-	case c.notify <- struct{}{}:
-	default:
+}
+
+// dropRule discards queued rule state and alerts for a deleted rule.
+func (c *committer) dropRule(ruleID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k := range c.pending.rules {
+		if k.ruleID == ruleID {
+			delete(c.pending.rules, k)
+		}
 	}
+	kept := c.pending.alerts[:0]
+	for _, a := range c.pending.alerts {
+		if a.RuleID != ruleID {
+			kept = append(kept, a)
+		}
+	}
+	c.pending.alerts = kept
 }
 
 func (c *committer) loop() {
@@ -80,7 +101,6 @@ func (c *committer) loop() {
 			return
 		case <-ticker.C:
 			c.flush(context.Background())
-		case <-c.notify:
 		}
 	}
 }
@@ -104,16 +124,14 @@ func (c *committer) flush(ctx context.Context) {
 		batch.RuleState = append(batch.RuleState, r)
 	}
 	alerts := append([]alertrepo.Alert(nil), c.pending.alerts...)
-	c.pending = persistAccum{
-		symbols: make(map[string]streamrepo.SymbolState),
-		rules:   make(map[rulePersistKey]streamrepo.RuleState),
-	}
+	c.pending = newPersistAccum()
 	c.mu.Unlock()
 
 	if err := c.repo.WithTx(ctx, func(tx *sql.Tx) error {
 		if err := c.repo.CommitBatch(ctx, tx, batch); err != nil {
 			return err
 		}
+		stampDetected(alerts, c.now().UTC())
 		for _, a := range alerts {
 			if _, err := insertAlertTx(ctx, tx, a); err != nil {
 				return err
@@ -122,20 +140,28 @@ func (c *committer) flush(ctx context.Context) {
 		return nil
 	}); err != nil {
 		c.log.Error("group commit failed, re-queuing batch", "err", err, "symbols", len(batch.Symbols), "alerts", len(alerts))
-		c.mu.Lock()
-		for _, sym := range batch.Symbols {
+		c.requeue(batch, alerts)
+	}
+}
+
+// requeue puts a failed batch back without overwriting newer state that was enqueued
+// while the transaction was running: only keys that are still absent are restored.
+func (c *committer) requeue(batch streamrepo.PersistBatch, alerts []alertrepo.Alert) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, sym := range batch.Symbols {
+		if _, newer := c.pending.symbols[sym.Symbol]; !newer {
 			c.pending.symbols[sym.Symbol] = sym
 		}
-		for _, rs := range batch.RuleState {
-			c.pending.rules[rulePersistKey{rs.RuleID, rs.Symbol}] = rs
-		}
-		c.pending.alerts = append(c.pending.alerts, alerts...)
-		c.mu.Unlock()
-		select {
-		case c.notify <- struct{}{}:
-		default:
+	}
+	for _, rs := range batch.RuleState {
+		k := rulePersistKey{rs.RuleID, rs.Symbol}
+		if _, newer := c.pending.rules[k]; !newer {
+			c.pending.rules[k] = rs
 		}
 	}
+	// Failed alerts are older than anything enqueued since: keep them first.
+	c.pending.alerts = append(alerts, c.pending.alerts...)
 }
 
 func insertAlertTx(ctx context.Context, tx *sql.Tx, a alertrepo.Alert) (bool, error) {
