@@ -2,6 +2,8 @@
 
 Hackathon backend track (`carpick/hackathon-2026-12-12`). Contract: [`api/openapi.yaml`](../api/openapi.yaml). Public cases: [`evals/public_cases.json`](../evals/public_cases.json). Runner: `evals/run_evals.py` (Python 3.8+, no deps).
 
+**Executable scenarios (curl, JSON batches, UI checklists):** [`test-scenarios.md`](test-scenarios.md)
+
 ---
 
 ## 1. Test Plan Overview
@@ -62,8 +64,8 @@ Implemented surfaces relevant to QA (foundation through issue #4):
 - GitHub **Go CI** green: `gofmt`, `go vet`, `go build`, `go test -race`, `golangci-lint` (see [`.github/workflows/go-ci.yml`](../.github/workflows/go-ci.yml)).
 - **Web CI** green when present (frontend build/lint for `web/`).
 - Deployed engine URL reachable over HTTPS with `GET /healthz` → `{"status":"ok"}`.
-- `EVAL_TOKEN` configured on server; Bearer token available to QA.
-- `evals/run_evals.py` present in repo (or synced from hackathon kit) and pointed at target URL.
+- `EVAL_TOKEN` set on the **server**; QA holds the same value for manual `POST /eval/ticks` curl (`Authorization: Bearer …`). `run_evals.py` does not take a token flag.
+- `evals/run_evals.py` and `evals/public_cases.json` present; run from the `evals/` directory (default `--cases public_cases.json`).
 
 ### 1.6 Exit / Go–No-Go criteria (before **12:10 UTC-3** = 15:10 UTC)
 
@@ -113,12 +115,12 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 
 | ID | Priority | Preconditions | Steps | Expected result |
 | --- | --- | --- | --- | --- |
-| V-API-01 | P0 | Engine up | `python3 evals/run_evals.py --url $URL --only validation` | All `V01–V08` pass; failures exit non-zero. |
+| V-API-01 | P0 | Engine up | `cd evals && python3 run_evals.py --url $URL --only validation` | All `V01–V08` pass; failures exit non-zero. |
 | V-API-02 | P0 | Engine up | `POST /users/u1/rules` with body containing top-level `"extra": 1` | `400`; `error` mentions unknown field (decoder `DisallowUnknownFields`). |
 | V-API-03 | P0 | Engine up | Rule with `all` containing both `1day` and `5min` RSI indicators | `400`; `error` contains `cannot mix 1day and intraday`. |
 | V-API-04 | P0 | Stream rule with `5min` RSI created | `GET .../backtest?days=30` | `400`; reason: stream rules with intraday indicators cannot be backtested. |
 | V-API-05 | P0 | Engine up | `POST` news-only rule (if claiming Level 8) then `GET .../backtest` | `400`; news rules cannot be backtested. |
-| C-API-01 | P0 | Engine up | `python3 evals/run_evals.py --url $URL --only crud` | `C01–C05` pass. |
+| C-API-01 | P0 | Engine up | `cd evals && python3 run_evals.py --url $URL --only crud` | `C01–C05` pass. |
 | C-API-02 | P0 | User `alice` has stream rule on `EUR/USD` | `DELETE` same `rule_id` as user `bob` | `404` for bob; alice rule unchanged. |
 | C-API-03 | P0 | Active stream rule | `DELETE` rule; inject ticks that would have fired | No new alerts for deleted `rule_id`. |
 
@@ -126,7 +128,7 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 
 | ID | Priority | Preconditions | Steps | Expected result |
 | --- | --- | --- | --- | --- |
-| S-API-01 | P0 | `EVAL_TOKEN` set | `python3 evals/run_evals.py --url $URL --only stream` | `S01–S05` pass. |
+| S-API-01 | P0 | Live WS + engine up | `cd evals && python3 run_evals.py --url $URL --only stream` | `S01–S05` pass (script waits ~`--stream-wait` + 30s). Manual eval ticks: [`test-scenarios.md`](test-scenarios.md). |
 | S-API-02 | P0 | Engine up | `POST /eval/ticks` with `{"ticks":[]}` and **no** `Authorization` | `401` `{"error":"unauthorized"}`. |
 | S-API-03 | P0 | Engine up | `POST /eval/ticks` with invalid Bearer | `401`. |
 | S-API-04 | P0 | Rule on `EVAL:A`; prior tick at `T0` | Batch: valid tick `T1`, then out-of-order `T0.5` | `400`; `error` cites tick index/path; **no** alerts from batch; prior state unchanged (all-or-nothing). |
@@ -140,9 +142,9 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 
 | ID | Priority | Preconditions | Steps | Expected result |
 | --- | --- | --- | --- | --- |
-| R-API-01 | P0 | Stream rules + ticks in flight | `run_evals.py --only stream --save-state state.json` | State file written; section passes pre-kill. |
+| R-API-01 | P0 | Stream section running | `cd evals && python3 run_evals.py --url $URL --only stream --save-state state.json` | State file written; stream passes pre-kill. |
 | R-API-02 | P0 | After R-API-01 | `kill -9` server PID; restart same `DB_PATH` / env | Process up; `GET /healthz` OK. |
-| R-API-03 | P0 | Immediately after restart | `run_evals.py --url $URL --after-restart state.json` | `R01–R03` pass: rules listed; alert count unchanged (no duplicates); stream/live checks pass. |
+| R-API-03 | P0 | Immediately after restart | `cd evals && python3 run_evals.py --url $URL --after-restart state.json` | `R01–R03` pass: rules listed; alert count unchanged (no duplicates); stream/live checks pass. |
 | R-API-04 | P0 | `EVAL:` rules mid-candle | Save state, kill, restart, continue tick sequence | Candle/indicator state consistent; no duplicate alerts. |
 | R-API-05 | P0 | Live WS connected pre-kill | After restart, watch timestamps | New WS ticks within **30 s**; stream rules evaluate. |
 
@@ -150,7 +152,7 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 
 | ID | Priority | Preconditions | Steps | Expected result |
 | --- | --- | --- | --- | --- |
-| D-API-01 | P0 | Twelve Data key valid | `python3 evals/run_evals.py --url $URL --only daily` | `D01–D13` pass; no misses/extras/repeats. |
+| D-API-01 | P0 | Twelve Data key valid | `cd evals && python3 run_evals.py --url $URL --only daily` | `D01–D13` pass; no misses/extras/repeats. |
 | D-API-02 | P0 | Stock symbol rule | Compare window to `public_cases.json` `daily_window.stocks_etfs` | 30 **US trading days**; today excluded. |
 | D-API-03 | P0 | Crypto/forex rule | Same for `crypto_forex` window | 30 **calendar** days with daily candles. |
 | D-API-04 | P0 | Nested `all`/`any` cases `D07+` | Backtest each | Matches expected alert set per case id. |
@@ -184,7 +186,7 @@ QA issue **#14** owns the formal Go/No-Go report in team chat.
 
 | ID | Priority | Preconditions | Steps | Expected result |
 | --- | --- | --- | --- | --- |
-| F-API-01 | P1 | Engine up | `run_evals.py --only fundamentals` | `F01–F03` pass. |
+| F-API-01 | P1 | Engine up | `cd evals && python3 run_evals.py --url $URL --only fundamentals` | `F01–F03` pass. |
 | F-API-02 | P1 | ETF symbol | Rule with `earnings.*` path | Comparisons false; backtest stable (no false fires from missing path). |
 | F-API-03 | P1 | Two `field` operands | e.g. trailing P/E vs forward P/E | Backtest matches case `F02` semantics. |
 
@@ -256,36 +258,77 @@ Validation cases from repo (subset of V01–V08):
 go test -race ./internal/server/ -run 'TestPublicValidationCases|TestValidationExtras|TestCRUD|TestEvalTicksAuth|TestBacktestStreamIntradayRejected'
 ```
 
-### 4.3 Public eval runner
+### 4.3 Public eval runner (`evals/run_evals.py`)
 
-Full pass (exit non-zero on any failure):
+Run from `evals/` so the default `--cases public_cases.json` resolves. Python 3.8+, stdlib only. **CLI flags** (no `--token`; stream cases use live WebSocket, not `POST /eval/ticks`):
+
+| Flag | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `--url` | yes | — | Engine base URL (e.g. `https://your-engine.example.com`) |
+| `--cases` | no | `public_cases.json` | Case file path |
+| `--only` | no | `validation,crud,daily,fundamentals,stream` | Comma-separated subset of those five section names |
+| `--stream-wait` | no | `60` | Seconds to wait for stream alerts before asserting |
+| `--user` | no | random `eval-<hex>` | Fixed user id for the whole run |
+| `--save-state` | no | — | After a run that includes **stream**, write restart state JSON here |
+| `--after-restart` | no | — | Path to state from `--save-state`; runs R01–R03 only (uses `--url`) |
+
+Exits `0` when all executed checks pass; otherwise `1`.
+
+Full pass:
 
 ```bash
 cd evals
-python3 run_evals.py --url "$URL"
+python3 run_evals.py --url https://your-engine.example.com
 ```
 
-Per section:
+Per section (`validation` | `crud` | `daily` | `fundamentals` | `stream`):
 
 ```bash
-python3 run_evals.py --url "$URL" --only validation
-python3 run_evals.py --url "$URL" --only crud
-python3 run_evals.py --url "$URL" --only daily
-python3 run_evals.py --url "$URL" --only fundamentals
-python3 run_evals.py --url "$URL" --only stream
+cd evals
+python3 run_evals.py --url https://your-engine.example.com --only validation
+python3 run_evals.py --url https://your-engine.example.com --only crud
+python3 run_evals.py --url https://your-engine.example.com --only daily
+python3 run_evals.py --url https://your-engine.example.com --only fundamentals
+python3 run_evals.py --url https://your-engine.example.com --only stream
 ```
+
+Optional flags (examples):
+
+```bash
+python3 run_evals.py --url https://your-engine.example.com --cases public_cases.json --stream-wait 60 --user eval-qa-1
+```
+
+Manual `POST /eval/ticks` checks use **server** env `EVAL_TOKEN` and curl `Authorization: Bearer $EVAL_TOKEN` — see [`test-scenarios.md`](test-scenarios.md).
 
 ### 4.4 Level 3 restart sequence
 
+Matches the script docstring: save state during a run that executes stream, `kill -9`, restart, then `--after-restart`.
+
 ```bash
 cd evals
-python3 run_evals.py --url "$URL" --only stream --save-state /tmp/eval-state.json
-# On server host: kill -9 $(pgrep -f 'serve' | head -1)   # use actual PID
-go run . serve   # or restart container/systemd
-python3 run_evals.py --url "$URL" --after-restart /tmp/eval-state.json
+python3 run_evals.py --url https://your-engine.example.com --save-state state.json
 ```
 
-Run `--after-restart` **immediately** after the process is listening again.
+Or stream-only before kill:
+
+```bash
+cd evals
+python3 run_evals.py --url https://your-engine.example.com --only stream --save-state state.json
+```
+
+Then on the server host:
+
+```bash
+kill -9 <pid>    # real SIGKILL on the engine process
+# restart: go run . serve, docker compose up, systemd, etc.
+```
+
+Immediately after the engine answers `GET /healthz`:
+
+```bash
+cd evals
+python3 run_evals.py --url https://your-engine.example.com --after-restart state.json
+```
 
 ### 4.5 Manual spot checks (curl)
 
@@ -307,7 +350,7 @@ curl -sS "$URL/openapi.yaml" | head
 
 | Issue | Focus |
 | --- | --- |
-| **#11** | This document — plan & scenario catalog |
+| **#11** | This document + [`test-scenarios.md`](test-scenarios.md) |
 | **#12** | Execute P0 API, stream, eval ticks, restart |
 | **#13** | Execute P0 daily + P1 indicators, load, fundamentals, news, credits |
 | **#14** | UI, public URL, README, Go/No-Go before 12:10 UTC-3 |
@@ -319,4 +362,4 @@ curl -sS "$URL/openapi.yaml" | head
 
 ---
 
-*Document version: aligned with `main` through foundation PR #10 (`api/openapi.yaml`, `app/engine/*`, `internal/server/*`). Update when `run_evals.py` lands in `evals/` or tick pipeline (#5+) changes behavior.*
+*Document version: aligned with `evals/run_evals.py` CLI (`--url`, `--cases`, `--only`, `--stream-wait`, `--user`, `--save-state`, `--after-restart`) and foundation API through PR #10.*
