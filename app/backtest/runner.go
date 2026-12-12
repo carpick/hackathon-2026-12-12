@@ -61,7 +61,7 @@ func Run(ctx context.Context, rule Rule, opt Options) ([]Alert, error) {
 	// Extra lookback history before the evaluation window warms indicators on day 1.
 	outputsize := opt.Days + 2*lookback + 1
 
-	var out []Alert
+	out := []Alert{}
 	for _, sym := range rule.Symbols {
 		lastClosed := twelvedata.LastClosedDailyDate(opt.Now, sym)
 		all, err := opt.Market.DailySeries(ctx, sym, outputsize, lastClosed)
@@ -82,10 +82,11 @@ func Run(ctx context.Context, rule Rule, opt Options) ([]Alert, error) {
 }
 
 func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHistory, window []indicators.Candle, fields FieldData) ([]Alert, error) {
-	var out []Alert
+	out := []Alert{}
 	matched := false
 	var prev engine.EvalContext
 	havePrev := false
+
 	fieldPaths := dailysvc.CollectFieldPaths(cond)
 	var fieldCtx engine.EvalContext
 	if fields != nil && len(fieldPaths) > 0 {
@@ -95,6 +96,20 @@ func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHist
 			return nil, err
 		}
 	}
+
+	if before := twelvedata.DayBefore(fullHistory, window[0].Datetime); before != "" {
+		var err error
+		prev, err = buildContext(cond, sym, fullHistory, before)
+		if err != nil {
+			return nil, err
+		}
+		dailysvc.MergeEvalContext(prev, fieldCtx)
+		havePrev = true
+		if engine.Eval(cond, prev, prev) {
+			matched = true
+		}
+	}
+
 	for _, bar := range window {
 		cur, err := buildContext(cond, sym, fullHistory, bar.Datetime)
 		if err != nil {
@@ -220,6 +235,6 @@ func putIndicatorValue(raw json.RawMessage, cur engine.EvalContext, out map[stri
 	}
 	key := indicatorKey(*op.Indicator)
 	if v, ok := cur[key]; ok {
-		out[op.Indicator.Name] = v
+		out[key] = v
 	}
 }

@@ -19,8 +19,10 @@ import (
 )
 
 const (
-	defaultBaseURL     = "https://api.twelvedata.com"
-	defaultCreditLimit = 610
+	defaultBaseURL       = "https://api.twelvedata.com"
+	defaultCreditLimit   = 610
+	defaultMaxRateRetry  = 5
+	rateRetryBackoffBase = 200 * time.Millisecond
 )
 
 // MarketClient fetches daily OHLCV series (and generic JSON for future fundamentals).
@@ -111,6 +113,9 @@ func (c *Client) DailySeries(ctx context.Context, symbol string, outputsize int,
 	params.Set("interval", "1day")
 	params.Set("outputsize", strconv.Itoa(outputsize))
 	params.Set("apikey", c.apiKey)
+	if lastClosed != "" {
+		params.Set("end_date", lastClosed)
+	}
 
 	key := cacheKey("time_series", symbol, "1day", lastClosed, outputsize)
 	raw, err := c.getCached(ctx, key, func() ([]byte, error) {
@@ -119,7 +124,7 @@ func (c *Client) DailySeries(ctx context.Context, symbol string, outputsize int,
 	if err != nil {
 		return nil, err
 	}
-	return parseTimeSeries(raw)
+	return parseTimeSeries(raw, lastClosed)
 }
 
 func (c *Client) FetchJSON(ctx context.Context, endpoint string, params url.Values) ([]byte, error) {
@@ -148,8 +153,10 @@ func (c *Client) getCached(ctx context.Context, key string, fetch func() ([]byte
 	}
 	if c.cacheGet != nil {
 		if b, ok, err := c.cacheGet(ctx, key); err == nil && ok {
-			c.mem.Store(key, b)
-			return b, nil
+			if !errorJSON(b) {
+				c.mem.Store(key, b)
+				return b, nil
+			}
 		}
 	}
 	v, err, _ := c.sf.Do(key, func() (any, error) {
@@ -159,6 +166,9 @@ func (c *Client) getCached(ctx context.Context, key string, fetch func() ([]byte
 		b, err := fetch()
 		if err != nil {
 			return nil, err
+		}
+		if errorJSON(b) {
+			return nil, twelvedataAPIError(b)
 		}
 		c.mem.Store(key, b)
 		if c.cachePut != nil {
@@ -174,6 +184,7 @@ func (c *Client) getCached(ctx context.Context, key string, fetch func() ([]byte
 
 func (c *Client) doRequest(ctx context.Context, path string, params url.Values, credits int) ([]byte, error) {
 	params.Del("_last_closed")
+	var rateRetries int
 	for {
 		if err := c.credits.Wait(ctx, credits); err != nil {
 			return nil, err
@@ -193,7 +204,7 @@ func (c *Client) doRequest(ctx context.Context, path string, params url.Values, 
 			return nil, err
 		}
 		if resp.StatusCode == http.StatusTooManyRequests {
-			if err := c.credits.WaitNextUTCMinute(ctx); err != nil {
+			if err := c.retryRateLimit(ctx, &rateRetries); err != nil {
 				return nil, err
 			}
 			continue
@@ -201,18 +212,93 @@ func (c *Client) doRequest(ctx context.Context, path string, params url.Values, 
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("twelvedata http %d: %s", resp.StatusCode, truncate(string(body), 200))
 		}
-		if rateLimitedJSON(body) {
-			if err := c.credits.WaitNextUTCMinute(ctx); err != nil {
+		if dailyQuotaJSON(body) {
+			return nil, twelvedataAPIError(body)
+		}
+		if perMinuteRateLimitJSON(body) {
+			if err := c.retryRateLimit(ctx, &rateRetries); err != nil {
 				return nil, err
 			}
 			continue
 		}
-		c.credits.Spend(credits)
+		if errorJSON(body) {
+			return nil, twelvedataAPIError(body)
+		}
 		return body, nil
 	}
 }
 
-func rateLimitedJSON(body []byte) bool {
+func (c *Client) retryRateLimit(ctx context.Context, rateRetries *int) error {
+	*rateRetries++
+	if *rateRetries > defaultMaxRateRetry {
+		return errors.New("twelvedata per-minute rate limit retries exhausted")
+	}
+	backoff := rateRetryBackoffBase * time.Duration(*rateRetries)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(backoff):
+	}
+	return c.credits.WaitNextUTCMinute(ctx)
+}
+
+type apiError struct {
+	Code    int
+	Message string
+}
+
+func (e *apiError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("twelvedata error code %d: %s", e.Code, e.Message)
+	}
+	return fmt.Sprintf("twelvedata error code %d", e.Code)
+}
+
+func twelvedataAPIError(body []byte) error {
+	var m struct {
+		Status  string `json:"status"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return fmt.Errorf("twelvedata error: %s", truncate(string(body), 200))
+	}
+	return &apiError{Code: m.Code, Message: m.Message}
+}
+
+func errorJSON(body []byte) bool {
+	var m struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return false
+	}
+	return m.Status == "error"
+}
+
+func dailyQuotaJSON(body []byte) bool {
+	var m struct {
+		Status  string `json:"status"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(body, &m); err != nil {
+		return false
+	}
+	if m.Status != "error" {
+		return false
+	}
+	msg := strings.ToLower(m.Message)
+	if strings.Contains(msg, "run out") && strings.Contains(msg, "day") {
+		return true
+	}
+	if strings.Contains(msg, "daily") && strings.Contains(msg, "credit") {
+		return true
+	}
+	return false
+}
+
+func perMinuteRateLimitJSON(body []byte) bool {
 	var m struct {
 		Status  string `json:"status"`
 		Code    int    `json:"code"`
@@ -224,13 +310,17 @@ func rateLimitedJSON(body []byte) bool {
 	if m.Code == 429 {
 		return true
 	}
-	if m.Status == "error" && (m.Code == 429 || strings.Contains(strings.ToLower(m.Message), "rate") || strings.Contains(strings.ToLower(m.Message), "credit")) {
+	if m.Status != "error" {
+		return false
+	}
+	msg := strings.ToLower(m.Message)
+	if strings.Contains(msg, "per minute") || strings.Contains(msg, "per-minute") {
 		return true
 	}
-	return false
+	return strings.Contains(msg, "rate limit") || strings.Contains(msg, "too many requests")
 }
 
-func parseTimeSeries(raw []byte) ([]indicators.Candle, error) {
+func parseTimeSeries(raw []byte, lastClosed string) ([]indicators.Candle, error) {
 	var m struct {
 		Status string              `json:"status"`
 		Code   int                 `json:"code"`
@@ -248,6 +338,9 @@ func parseTimeSeries(raw []byte) ([]indicators.Candle, error) {
 		c, err := indicators.ParseTwelveDataBar(m.Values[i])
 		if err != nil {
 			return nil, err
+		}
+		if lastClosed != "" && c.Datetime > lastClosed {
+			continue
 		}
 		out = append(out, c)
 	}
@@ -289,22 +382,16 @@ func newCreditCounter(clk Clock, limit int) *creditCounter {
 	return &creditCounter{clk: clk, limit: limit}
 }
 
-func (c *creditCounter) Spend(n int) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.align()
-	c.used += n
-}
-
 func (c *creditCounter) Wait(ctx context.Context, need int) error {
 	for {
 		c.mu.Lock()
 		c.align()
 		if c.used+need <= c.limit {
+			c.used += need
 			c.mu.Unlock()
 			return nil
 		}
-		waitUntil := time.Unix(c.window+60, 0).UTC()
+		waitUntil := time.Unix((c.window+1)*60, 0).UTC()
 		c.mu.Unlock()
 		if err := sleepUntil(ctx, c.clk, waitUntil, 50*time.Millisecond); err != nil {
 			return err
@@ -313,10 +400,8 @@ func (c *creditCounter) Wait(ctx context.Context, need int) error {
 }
 
 func (c *creditCounter) WaitNextUTCMinute(ctx context.Context) error {
-	c.mu.Lock()
-	c.align()
-	waitUntil := time.Unix(c.window+60, 0).UTC()
-	c.mu.Unlock()
+	now := c.clk.Now().UTC()
+	waitUntil := now.Truncate(time.Minute).Add(time.Minute)
 	jitter := time.Duration(rand.Intn(200)) * time.Millisecond
 	waitUntil = waitUntil.Add(jitter)
 	return sleepUntil(ctx, c.clk, waitUntil, 50*time.Millisecond)
