@@ -1,5 +1,2 @@
 run:
   timeout: 5m
-linters:
-  enable-all: false
-  default: standard
