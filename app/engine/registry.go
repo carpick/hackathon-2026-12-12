@@ -5,7 +5,7 @@ import (
 	"math"
 )
 
-type OperandResolver func(op Operand, prev, cur EvalContext) (float64, bool)
+type OperandResolver func(op Operand, ctx EvalContext) (float64, bool)
 
 type OperatorFunc func(leftPrev, leftCur, rightPrev, rightCur float64) bool
 
@@ -25,42 +25,33 @@ var operators = map[string]OperatorFunc{
 	"crosses_below": opCrossesBelow,
 }
 
-func resolveValue(op Operand, _, cur EvalContext) (float64, bool) {
+func resolveValue(op Operand, _ EvalContext) (float64, bool) {
 	if op.Value == nil {
 		return 0, false
 	}
 	return *op.Value, true
 }
 
-func resolvePrice(_ Operand, prev, cur EvalContext) (float64, bool) {
-	ctx := cur
+func resolvePrice(_ Operand, ctx EvalContext) (float64, bool) {
 	if ctx == nil {
-		ctx = prev
+		return 0, false
 	}
 	v, ok := ctx["price"]
 	return v, ok
 }
 
-func resolveIndicator(op Operand, prev, cur EvalContext) (float64, bool) {
-	if op.Indicator == nil {
+func resolveIndicator(op Operand, ctx EvalContext) (float64, bool) {
+	if op.Indicator == nil || ctx == nil {
 		return 0, false
 	}
-	key := indicatorKey(*op.Indicator)
-	ctx := cur
-	if ctx == nil {
-		ctx = prev
-	}
+	key := IndicatorContextKey(*op.Indicator)
 	v, ok := ctx[key]
 	return v, ok
 }
 
-func resolveField(op Operand, prev, cur EvalContext) (float64, bool) {
-	if op.Field == nil {
+func resolveField(op Operand, ctx EvalContext) (float64, bool) {
+	if op.Field == nil || ctx == nil {
 		return 0, false
-	}
-	ctx := cur
-	if ctx == nil {
-		ctx = prev
 	}
 	v, ok := ctx["field:"+*op.Field]
 	return v, ok
@@ -137,14 +128,14 @@ func resolveOperandPair(raw json.RawMessage, prev, cur EvalContext) (float64, fl
 	if !ok {
 		return 0, 0, false
 	}
-	curV, cok := resolver(op, prev, cur)
+	curV, cok := resolver(op, cur)
 	if !cok {
 		return 0, 0, false
 	}
 	if prev == nil {
 		return curV, curV, true
 	}
-	prevV, pok := resolver(op, prev, nil)
+	prevV, pok := resolver(op, prev)
 	if !pok {
 		return 0, 0, false
 	}
@@ -154,7 +145,6 @@ func resolveOperandPair(raw json.RawMessage, prev, cur EvalContext) (float64, fl
 // Eval evaluates a condition against evaluation contexts.
 func Eval(cond Condition, prev, cur EvalContext) bool {
 	if cond.News != nil {
-		// News firing is handled outside pure eval; undefined operand → false.
 		v, ok := cur["news"]
 		return ok && v > 0
 	}

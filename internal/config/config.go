@@ -20,7 +20,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		Port:                  envOr("PORT", "8080"),
 		DBPath:                envOr("DB_PATH", "./data/alerts.db"),
-		TwelveDataAPIKey:      os.Getenv("TWELVEDATA_API_KEY"),
+		TwelveDataAPIKey:      firstEnv("TWELVEDATA_API_KEY", "TWELVE_DATA_API_KEY"),
 		TwelveDataCreditLimit: envIntOr("TWELVEDATA_CREDIT_LIMIT", 610),
 		EvalToken:             os.Getenv("EVAL_TOKEN"),
 		LogLevel:              envOr("LOG_LEVEL", "info"),
@@ -48,4 +48,13 @@ func envIntOr(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
@@ -188,17 +187,9 @@ func addIndicatorOperands(raw json.RawMessage, candles []indicators.Candle, date
 	if !ok {
 		return nil
 	}
-	key := indicatorKey(*op.Indicator)
+	key := engine.IndicatorContextKey(*op.Indicator)
 	ctx[key] = v
 	return nil
-}
-
-func indicatorKey(ind engine.IndicatorOperand) string {
-	key := "indicator:" + ind.Name + ":" + ind.Interval + ":" + strconv.Itoa(ind.TimePeriod)
-	if ind.Output != nil {
-		key += ":" + *ind.Output
-	}
-	return key
 }
 
 func snapshotValues(cond engine.Condition, cur engine.EvalContext) map[string]any {
@@ -232,7 +223,7 @@ func putIndicatorValue(raw json.RawMessage, cur engine.EvalContext, out map[stri
 	if err != nil || op.Indicator == nil {
 		return
 	}
-	key := indicatorKey(*op.Indicator)
+	key := engine.IndicatorContextKey(*op.Indicator)
 	if v, ok := cur[key]; ok {
 		out[key] = v
 	}

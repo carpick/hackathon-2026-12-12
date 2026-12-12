@@ -5,6 +5,31 @@ import (
 	"testing"
 )
 
+func TestEvalMissingCurOperandNotFromPrev(t *testing.T) {
+	raw := []byte(`{"left":{"price":{}},"op":"gt","right":{"value":0}}`)
+	cond, err := validateCondition("condition", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := EvalContext{"price": 5}
+	cur := EvalContext{}
+	if Eval(cond, prev, cur) {
+		t.Fatal("operand missing in cur must be false, not read from prev")
+	}
+}
+func TestEvalCrossesWithPrev(t *testing.T) {
+	raw := []byte(`{"left":{"price":{}},"op":"crosses_above","right":{"value":0}}`)
+	cond, err := validateCondition("condition", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := EvalContext{"price": -1}
+	cur := EvalContext{"price": 1}
+	if !Eval(cond, prev, cur) {
+		t.Fatal("expected crossing")
+	}
+}
+
 func TestEvalCrossesNoPrev(t *testing.T) {
 	raw := []byte(`{"left":{"price":{}},"op":"crosses_above","right":{"value":1}}`)
 	cond, err := validateCondition("condition", raw)
