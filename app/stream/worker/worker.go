@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/carpick/hackathon-2026-12-12/app/stream"
+	"github.com/carpick/hackathon-2026-12-12/internal/twelvedata"
 	"github.com/coder/websocket"
 )
 
@@ -108,7 +109,7 @@ func (w *Worker) run() {
 		if w.ctx.Err() != nil {
 			return
 		}
-		w.log.Warn("websocket disconnected", "err", err)
+		w.log.Warn("websocket disconnected", "err", twelvedata.RedactSecret(err, w.apiKey))
 		jitter := time.Duration(rand.Int63n(int64(backoff / 2)))
 		sleep := backoff + jitter
 		select {

@@ -51,8 +51,22 @@ func init() {
 			alertRepo := alertrepo.New(db.Writer, db.Reader)
 			stateRepo := streamrepo.New(db.Writer, db.Reader)
 
+			// One Twelve Data client serves backtest, the daily scheduler and stream
+			// warm-up, so every REST call shares the same per-minute credit budget.
+			var td *twelvedata.Client
+			if cfg.TwelveDataAPIKey != "" {
+				cacheRepo := marketcache.New(db.Writer)
+				td = twelvedata.NewClient(cfg.TwelveDataAPIKey,
+					twelvedata.WithCreditLimit(cfg.TwelveDataCreditLimit),
+					twelvedata.WithCache(cacheRepo.Get, cacheRepo.Put),
+					twelvedata.NewsPath(cfg.TwelveDataNewsPath),
+				)
+			}
+
 			streamSvc := stream.NewService(log, stateRepo, alertRepo, ruleRepo)
-			streamSvc.SetWarmupFetcher(stream.NewHTTPWarmupFetcher(cfg.TwelveDataAPIKey))
+			if td != nil {
+				streamSvc.SetWarmupFetcher(td)
+			}
 			if err := streamSvc.Bootstrap(context.Background()); err != nil {
 				return err
 			}
@@ -64,14 +78,7 @@ func init() {
 
 			ruleSvc := rulesvc.New(ruleRepo)
 			var schedulerMarket dailyworker.Market
-			if cfg.TwelveDataAPIKey != "" {
-				cacheRepo := marketcache.New(db.Writer)
-				opts := []twelvedata.Option{
-					twelvedata.WithCreditLimit(cfg.TwelveDataCreditLimit),
-					twelvedata.WithCache(cacheRepo.Get, cacheRepo.Put),
-					twelvedata.NewsPath(cfg.TwelveDataNewsPath),
-				}
-				td := twelvedata.NewClient(cfg.TwelveDataAPIKey, opts...)
+			if td != nil {
 				var market backtest.MarketData = td
 				ruleSvc.SetBacktest(market, nil)
 				schedulerMarket = td

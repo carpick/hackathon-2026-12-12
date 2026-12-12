@@ -36,18 +36,18 @@ func (c *Client) ResolveField(ctx context.Context, symbol, fieldRef string) (flo
 }
 
 func (c *Client) fetchFundamentalPayload(ctx context.Context, key, endpoint, symbol string) ([]byte, error) {
-	if v, ok := c.mem.Load(key); ok {
-		return v.([]byte), nil
+	if v, ok := c.mem.Load(key, c.clk.Now()); ok {
+		return v, nil
 	}
 	if c.cacheGet != nil {
 		if b, ok, err := c.cacheGet(ctx, key); err == nil && ok {
-			c.mem.Store(key, b)
+			c.mem.Store(key, b, c.clk.Now().Add(memoryTTL))
 			return b, nil
 		}
 	}
 	v, err, _ := c.sf.Do(key, func() (any, error) {
-		if b, ok := c.mem.Load(key); ok {
-			return b.([]byte), nil
+		if b, ok := c.mem.Load(key, c.clk.Now()); ok {
+			return b, nil
 		}
 		params := url.Values{}
 		params.Set("symbol", symbol)
@@ -66,7 +66,7 @@ func (c *Client) fetchFundamentalPayload(ctx context.Context, key, endpoint, sym
 			}
 			return nil, twelvedataAPIError(body)
 		}
-		c.mem.Store(key, body)
+		c.mem.Store(key, body, c.clk.Now().Add(memoryTTL))
 		if c.cachePut != nil {
 			_ = c.cachePut(ctx, key, body, c.clk.Now())
 		}
@@ -79,7 +79,7 @@ func (c *Client) fetchFundamentalPayload(ctx context.Context, key, endpoint, sym
 }
 
 func (c *Client) storeFundamentalMiss(ctx context.Context, key string) {
-	c.mem.Store(key, fundamentalMissMarker)
+	c.mem.Store(key, fundamentalMissMarker, c.clk.Now().Add(memoryTTL))
 	if c.cachePut != nil {
 		_ = c.cachePut(ctx, key, fundamentalMissMarker, c.clk.Now())
 	}

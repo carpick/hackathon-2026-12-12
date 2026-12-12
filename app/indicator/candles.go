@@ -2,6 +2,7 @@ package indicator
 
 import (
 	"encoding/json"
+	"sort"
 	"time"
 
 	"github.com/carpick/hackathon-2026-12-12/internal/timefmt"
@@ -16,20 +17,56 @@ type OpenBucket struct {
 	LastTickTS  time.Time
 }
 
+// Bar is one closed candle: its bucket start and close price.
+// A zero Start means the bar time is unknown (legacy snapshots).
+type Bar struct {
+	Start time.Time
+	Close float64
+}
+
 // CloseRing stores closed bar closes in chronological order with bounded capacity.
+// starts[i] is the bucket start of data[i] (zero when unknown).
 type CloseRing struct {
-	data []float64
+	data   []float64
+	starts []time.Time
 }
 
 func (r *CloseRing) Len() int { return len(r.data) }
 
+// Append adds a close with an unknown bucket start.
 func (r *CloseRing) Append(close float64) {
+	r.AppendAt(time.Time{}, close)
+}
+
+// AppendAt adds a close for the bar starting at start.
+func (r *CloseRing) AppendAt(start time.Time, close float64) {
+	if len(r.starts) != len(r.data) {
+		r.starts = make([]time.Time, len(r.data))
+	}
 	if len(r.data) < CloseRingCapacity {
 		r.data = append(r.data, close)
+		r.starts = append(r.starts, start.UTC())
 		return
 	}
 	copy(r.data, r.data[1:])
+	copy(r.starts, r.starts[1:])
 	r.data[CloseRingCapacity-1] = close
+	r.starts[CloseRingCapacity-1] = start.UTC()
+}
+
+// Bars returns closed bars oldest-first.
+func (r *CloseRing) Bars() []Bar {
+	if len(r.data) == 0 {
+		return nil
+	}
+	out := make([]Bar, len(r.data))
+	for i, cl := range r.data {
+		out[i].Close = cl
+		if i < len(r.starts) {
+			out[i].Start = r.starts[i]
+		}
+	}
+	return out
 }
 
 // Closes returns closed closes oldest-first.
@@ -59,7 +96,7 @@ func (c *IntervalCandles) OnTick(price float64, ts time.Time) (closed float64, d
 	if c.Open == nil || !c.Open.BucketStart.Equal(bucket) {
 		if c.Open != nil {
 			closed = c.Open.Close
-			c.Closes.Append(closed)
+			c.Closes.AppendAt(c.Open.BucketStart, closed)
 			didClose = true
 		}
 		c.Open = &OpenBucket{
@@ -81,6 +118,7 @@ func CloneIntervalCandles(c *IntervalCandles) *IntervalCandles {
 	}
 	out := &IntervalCandles{Interval: c.Interval}
 	out.Closes.data = append([]float64(nil), c.Closes.data...)
+	out.Closes.starts = append([]time.Time(nil), c.Closes.starts...)
 	if c.Open != nil {
 		cp := *c.Open
 		out.Open = &cp
@@ -100,41 +138,66 @@ func CloneIntervals(in map[string]*IntervalCandles) map[string]*IntervalCandles 
 	return out
 }
 
-// ReplaceCloses replaces the ring with merged historical (older) + existing tail.
-func ReplaceCloses(c *IntervalCandles, merged []float64) {
+// ReplaceBars replaces the ring with bars (oldest-first).
+func ReplaceBars(c *IntervalCandles, bars []Bar) {
 	if c == nil {
 		return
 	}
 	c.Closes = CloseRing{}
-	for _, cl := range merged {
-		c.Closes.Append(cl)
+	for _, b := range bars {
+		c.Closes.AppendAt(b.Start, b.Close)
 	}
 }
 
-// MergeHistoricalCloses prepends older historical closes before the existing tail.
-func MergeHistoricalCloses(existing, historical []float64) []float64 {
-	if len(historical) == 0 {
+// MergeHistoricalBars unions locally built bars with historical bars by bucket start.
+//
+//   - Historical bars win on the same bucket: the first local bar after startup is
+//     usually partial (the process started mid-bar).
+//   - Historical bars at or after openStart are dropped: that bucket is still open locally.
+//   - Local bars without a known start (legacy snapshots) cannot be aligned and are
+//     dropped when timestamped history is available.
+//
+// The union fills gaps (e.g. downtime between restarts) without duplicating bars.
+func MergeHistoricalBars(existing, historical []Bar, openStart time.Time) []Bar {
+	byStart := make(map[int64]Bar, len(existing)+len(historical))
+	haveHist := false
+	for _, b := range historical {
+		if b.Start.IsZero() {
+			continue
+		}
+		if !openStart.IsZero() && !b.Start.Before(openStart) {
+			continue
+		}
+		haveHist = true
+		byStart[b.Start.UnixNano()] = Bar{Start: b.Start.UTC(), Close: b.Close}
+	}
+	if !haveHist {
 		return existing
 	}
-	if len(existing) == 0 {
-		out := make([]float64, len(historical))
-		copy(out, historical)
-		if len(out) > CloseRingCapacity {
-			out = out[len(out)-CloseRingCapacity:]
+	for _, b := range existing {
+		if b.Start.IsZero() {
+			continue
 		}
-		return out
+		k := b.Start.UnixNano()
+		if _, ok := byStart[k]; ok {
+			continue
+		}
+		byStart[k] = b
 	}
-	merged := make([]float64, 0, len(historical)+len(existing))
-	merged = append(merged, historical...)
-	merged = append(merged, existing...)
-	if len(merged) > CloseRingCapacity {
-		merged = merged[len(merged)-CloseRingCapacity:]
+	out := make([]Bar, 0, len(byStart))
+	for _, b := range byStart {
+		out = append(out, b)
 	}
-	return merged
+	sort.Slice(out, func(i, j int) bool { return out[i].Start.Before(out[j].Start) })
+	if len(out) > CloseRingCapacity {
+		out = out[len(out)-CloseRingCapacity:]
+	}
+	return out
 }
 
 type intervalJSON struct {
 	Closes []float64 `json:"closes"`
+	Starts []string  `json:"starts,omitempty"`
 	Open   *openJSON `json:"open,omitempty"`
 }
 
@@ -154,6 +217,19 @@ func MarshalIntervals(intervals map[string]*IntervalCandles) map[string]interval
 			continue
 		}
 		ij := intervalJSON{Closes: c.Closes.Closes()}
+		if bars := c.Closes.Bars(); len(bars) > 0 {
+			known := false
+			starts := make([]string, len(bars))
+			for i, b := range bars {
+				if !b.Start.IsZero() {
+					known = true
+					starts[i] = timefmt.FormatUTC(b.Start)
+				}
+			}
+			if known {
+				ij.Starts = starts
+			}
+		}
 		if c.Open != nil {
 			ij.Open = &openJSON{
 				BucketStart: timefmt.FormatUTC(c.Open.BucketStart),
@@ -226,8 +302,14 @@ func DecodeSnapshot(raw []byte) (price float64, intervals map[string]*IntervalCa
 	intervals = make(map[string]*IntervalCandles, len(snap.Intervals))
 	for iv, ij := range snap.Intervals {
 		ic := &IntervalCandles{Interval: iv}
-		for _, cl := range ij.Closes {
-			ic.Closes.Append(cl)
+		for i, cl := range ij.Closes {
+			var start time.Time
+			if len(ij.Starts) == len(ij.Closes) && ij.Starts[i] != "" {
+				if st, err := timefmt.ParseRFC3339(ij.Starts[i]); err == nil {
+					start = st
+				}
+			}
+			ic.Closes.AppendAt(start, cl)
 		}
 		if ij.Open != nil {
 			bs, err := timefmt.ParseRFC3339(ij.Open.BucketStart)

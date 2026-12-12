@@ -182,10 +182,25 @@ type mockWarmup struct {
 	closes []float64
 }
 
-func (m mockWarmup) FetchClosedCloses(ctx context.Context, symbol, interval string, outputsize int) ([]float64, error) {
-	out := make([]float64, len(m.closes))
-	copy(out, m.closes)
-	return out, nil
+func (m mockWarmup) FetchClosedBars(ctx context.Context, symbol, interval string, outputsize int) ([]indicator.Bar, error) {
+	return barsFrom(m.closes, interval, warmupEnd), nil
+}
+
+// warmupEnd is when mocked historical bars end (well before the test ticks).
+var warmupEnd = time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+
+// barsFrom stamps closes as consecutive bars of interval ending at end.
+func barsFrom(closes []float64, interval string, end time.Time) []indicator.Bar {
+	step := map[string]time.Duration{
+		indicator.Interval1Min: time.Minute,
+		indicator.Interval5Min: 5 * time.Minute,
+		indicator.Interval1H:   time.Hour,
+	}[interval]
+	out := make([]indicator.Bar, len(closes))
+	for i, cl := range closes {
+		out[i] = indicator.Bar{Start: end.Add(-time.Duration(len(closes)-i) * step), Close: cl}
+	}
+	return out
 }
 
 type countingWarmup struct {
@@ -193,11 +208,9 @@ type countingWarmup struct {
 	calls  int
 }
 
-func (m *countingWarmup) FetchClosedCloses(ctx context.Context, symbol, interval string, outputsize int) ([]float64, error) {
+func (m *countingWarmup) FetchClosedBars(ctx context.Context, symbol, interval string, outputsize int) ([]indicator.Bar, error) {
 	m.calls++
-	out := make([]float64, len(m.closes))
-	copy(out, m.closes)
-	return out, nil
+	return barsFrom(m.closes, interval, warmupEnd), nil
 }
 
 func tickLine(sym string, price float64, ts time.Time) string {

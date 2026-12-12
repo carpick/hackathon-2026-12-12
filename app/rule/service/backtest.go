@@ -20,6 +20,9 @@ func (s *Service) Backtest(ctx context.Context, userID, ruleID string, days int)
 	if days <= 0 {
 		return nil, validationError("days must be positive")
 	}
+	if days > MaxBacktestDays {
+		return nil, validationError(fmt.Sprintf("days must be at most %d", MaxBacktestDays))
+	}
 	rule, err := s.repo.Get(ctx, userID, ruleID)
 	if err != nil {
 		return nil, err
@@ -70,5 +73,12 @@ func ParseDays(raw string) (int, error) {
 	if err != nil || d <= 0 {
 		return 0, validationError("days must be a positive integer")
 	}
+	if d > MaxBacktestDays {
+		return 0, validationError(fmt.Sprintf("days must be at most %d", MaxBacktestDays))
+	}
 	return d, nil
 }
+
+// MaxBacktestDays keeps the history request (days + indicator lookback) well under
+// Twelve Data's 5000-bar outputsize limit.
+const MaxBacktestDays = 1000

@@ -3,6 +3,7 @@ package stream
 import (
 	"encoding/json"
 	"hash/fnv"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +46,7 @@ type tickResult struct {
 }
 
 type shardSnapshot struct {
+	covered     map[string]struct{}
 	symbols     map[string]symbolMem
 	ruleMatched map[ruleKey]bool
 }
@@ -118,20 +120,26 @@ func cloneSymbolMem(mem *symbolMem) symbolMem {
 	return out
 }
 
-func (s *shard) snapshot() shardSnapshot {
+// snapshot captures the state of the given symbols only (memory + per-rule matched),
+// so a rollback leaves every other symbol in the shard untouched.
+func (s *shard) snapshot(symbols map[string]struct{}) shardSnapshot {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	snap := shardSnapshot{
-		symbols:     make(map[string]symbolMem, len(s.symbols)),
-		ruleMatched: make(map[ruleKey]bool, len(s.ruleMatched)),
+		covered:     make(map[string]struct{}, len(symbols)),
+		symbols:     make(map[string]symbolMem, len(symbols)),
+		ruleMatched: make(map[ruleKey]bool),
 	}
-	for sym, mem := range s.symbols {
-		if mem != nil {
+	for sym := range symbols {
+		snap.covered[sym] = struct{}{}
+		if mem := s.symbols[sym]; mem != nil {
 			snap.symbols[sym] = cloneSymbolMem(mem)
 		}
 	}
 	for k, v := range s.ruleMatched {
-		snap.ruleMatched[k] = v
+		if _, ok := symbols[k.symbol]; ok {
+			snap.ruleMatched[k] = v
+		}
 	}
 	return snap
 }
@@ -139,13 +147,20 @@ func (s *shard) snapshot() shardSnapshot {
 func (s *shard) restore(snap shardSnapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.symbols = make(map[string]*symbolMem, len(snap.symbols))
-	for sym, mem := range snap.symbols {
-		m := mem
-		m.indEngine = nil
-		s.symbols[sym] = &m
+	for sym := range snap.covered {
+		if mem, ok := snap.symbols[sym]; ok {
+			m := mem
+			m.indEngine = nil
+			s.symbols[sym] = &m
+		} else {
+			delete(s.symbols, sym)
+		}
 	}
-	s.ruleMatched = make(map[ruleKey]bool, len(snap.ruleMatched))
+	for k := range s.ruleMatched {
+		if _, ok := snap.covered[k.symbol]; ok {
+			delete(s.ruleMatched, k)
+		}
+	}
 	for k, v := range snap.ruleMatched {
 		s.ruleMatched[k] = v
 	}
@@ -186,7 +201,10 @@ func (s *shard) loadSymbol(sym string, lastTS string, snap json.RawMessage, spec
 			if mem.candles[iv] == nil {
 				mem.candles[iv] = &indicator.IntervalCandles{Interval: iv}
 			}
-			if mem.candles[iv].Closes.Len() > 0 {
+			// Live symbols are re-warmed after a restart: bars are merged by bucket
+			// start, which backfills the downtime gap without duplicating bars.
+			// EVAL: symbols never warm up, so their persisted bars stay authoritative.
+			if mem.candles[iv].Closes.Len() > 0 && strings.HasPrefix(sym, "EVAL:") {
 				mem.intervalWarm[iv] = true
 			}
 		}
@@ -412,7 +430,7 @@ func (s *shard) syncIndicatorEngine(mem *symbolMem, specs []indicator.Spec) {
 	mem.specSignature = sig
 }
 
-func (s *shard) applyWarmup(symbol string, interval string, historical []float64, specs []indicator.Spec) bool {
+func (s *shard) applyWarmup(symbol string, interval string, historical []indicator.Bar, specs []indicator.Spec) bool {
 	if len(historical) == 0 {
 		return false
 	}
@@ -432,8 +450,12 @@ func (s *shard) applyWarmup(symbol string, interval string, historical []float64
 		return false
 	}
 	c := mem.candles[interval]
-	merged := indicator.MergeHistoricalCloses(c.Closes.Closes(), historical)
-	indicator.ReplaceCloses(c, merged)
+	var openStart time.Time
+	if c.Open != nil {
+		openStart = c.Open.BucketStart
+	}
+	merged := indicator.MergeHistoricalBars(c.Closes.Bars(), historical, openStart)
+	indicator.ReplaceBars(c, merged)
 	mem.intervalWarm[interval] = true
 	mem.candlesDirty = true
 

@@ -7,13 +7,6 @@ import (
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
 )
 
-const (
-	defaultMACDFast   = 12
-	defaultMACDSlow   = 26
-	defaultMACDSignal = 9
-	defaultBBandsSD   = 2
-)
-
 // MaxLookback scans a condition for the maximum warmup needed for local indicators.
 func MaxLookback(cond engine.Condition) int {
 	max := 0
@@ -43,19 +36,16 @@ func lookbackOperand(raw json.RawMessage) int {
 	if err != nil || op.Indicator == nil {
 		return 0
 	}
-	return periodNeed(op.Indicator.Name, op.Indicator.TimePeriod)
+	return periodNeed(*op.Indicator)
 }
 
-func periodNeed(name string, period int) int {
-	switch name {
-	case "macd":
-		// Slow EMA dominates plus signal.
-		return defaultMACDSlow + defaultMACDSignal
-	case "bbands", "sma", "ema", "rsi", "roc":
-		return period
-	default:
-		return period
+func periodNeed(ind engine.IndicatorOperand) int {
+	if ind.Name == "macd" {
+		// Slow EMA dominates, plus the signal EMA on top of it.
+		_, slow, signal := engine.MACDPeriods(ind)
+		return slow + signal
 	}
+	return ind.TimePeriod
 }
 
 func maxInt(a, b int) int {
@@ -78,10 +68,11 @@ func SeriesFor(candles []Candle, ind engine.IndicatorOperand) []float64 {
 	case "roc":
 		return ROC(closes, ind.TimePeriod)
 	case "macd":
-		out := MACD(closes, defaultMACDFast, defaultMACDSlow, defaultMACDSignal)
+		fast, slow, signal := engine.MACDPeriods(ind)
+		out := MACD(closes, fast, slow, signal)
 		return pickMACD(out, ind.Output)
 	case "bbands":
-		out := BBands(closes, ind.TimePeriod, defaultBBandsSD)
+		out := BBands(closes, ind.TimePeriod, engine.BBandsSD(ind))
 		return pickBBands(out, ind.Output)
 	default:
 		return nanSlice(len(candles))

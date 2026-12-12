@@ -2,12 +2,6 @@ package stream
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,96 +10,11 @@ import (
 
 const warmupIntervalDelay = 250 * time.Millisecond
 
-// WarmupFetcher loads historical closed bars for live symbol warm-up.
+// WarmupFetcher loads historical closed bars (oldest-first, with bucket starts) for
+// live symbol warm-up. The production implementation is *twelvedata.Client, which
+// shares the per-minute credit budget with every other Twelve Data call.
 type WarmupFetcher interface {
-	FetchClosedCloses(ctx context.Context, symbol, interval string, outputsize int) ([]float64, error)
-}
-
-type HTTPWarmupFetcher struct {
-	APIKey string
-	Client *http.Client
-}
-
-func NewHTTPWarmupFetcher(apiKey string) *HTTPWarmupFetcher {
-	return &HTTPWarmupFetcher{
-		APIKey: strings.TrimSpace(apiKey),
-		Client: &http.Client{Timeout: 20 * time.Second},
-	}
-}
-
-func (f *HTTPWarmupFetcher) FetchClosedCloses(ctx context.Context, symbol, interval string, outputsize int) ([]float64, error) {
-	if f == nil || f.APIKey == "" {
-		return nil, nil
-	}
-	if strings.HasPrefix(symbol, "EVAL:") {
-		return nil, nil
-	}
-	if outputsize <= 0 {
-		outputsize = indicator.CloseRingCapacity
-	}
-	if outputsize > indicator.CloseRingCapacity {
-		outputsize = indicator.CloseRingCapacity
-	}
-	q := url.Values{}
-	q.Set("symbol", symbol)
-	q.Set("interval", interval)
-	q.Set("outputsize", strconv.Itoa(outputsize))
-	q.Set("timezone", "UTC")
-	q.Set("apikey", f.APIKey)
-	u := "https://api.twelvedata.com/time_series?" + q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := f.Client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("time_series status %d", resp.StatusCode)
-	}
-	var parsed struct {
-		Status  string `json:"status"`
-		Message string `json:"message"`
-		Values  []struct {
-			Close string `json:"close"`
-		} `json:"values"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil, err
-	}
-	if parsed.Status == "error" {
-		if parsed.Message != "" {
-			return nil, fmt.Errorf("time_series: %s", parsed.Message)
-		}
-		return nil, fmt.Errorf("time_series: api error")
-	}
-	if len(parsed.Values) == 0 {
-		return nil, nil
-	}
-	vals := parsed.Values
-	if len(vals) > 1 {
-		vals = vals[1:]
-	} else {
-		return nil, nil
-	}
-	closes := make([]float64, 0, len(vals))
-	for i := len(vals) - 1; i >= 0; i-- {
-		fv, err := strconv.ParseFloat(vals[i].Close, 64)
-		if err != nil {
-			continue
-		}
-		closes = append(closes, fv)
-	}
-	if len(closes) > indicator.CloseRingCapacity {
-		closes = closes[len(closes)-indicator.CloseRingCapacity:]
-	}
-	return closes, nil
+	FetchClosedBars(ctx context.Context, symbol, interval string, outputsize int) ([]indicator.Bar, error)
 }
 
 func (s *Service) SetWarmupFetcher(f WarmupFetcher) {
@@ -127,27 +36,43 @@ func (s *Service) runWarmupQueue(ctx context.Context) {
 	tick := time.NewTicker(warmupIntervalDelay)
 	defer tick.Stop()
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-s.warmupStop:
-			return
-		case sym := <-s.warmupQueue:
-			if sym == "" {
-				continue
-			}
-			_ = s.warmupSymbolSync(ctx, sym)
+		sym, ok := s.nextWarmup()
+		if !ok {
 			select {
-			case <-tick.C:
 			case <-ctx.Done():
 				return
 			case <-s.warmupStop:
 				return
+			case <-s.warmupSignal:
 			}
+			continue
+		}
+		_ = s.warmupSymbolSync(ctx, sym)
+		select {
+		case <-tick.C:
+		case <-ctx.Done():
+			return
+		case <-s.warmupStop:
+			return
 		}
 	}
 }
 
+// nextWarmup pops the oldest pending symbol.
+func (s *Service) nextWarmup() (string, bool) {
+	s.warmupMu.Lock()
+	defer s.warmupMu.Unlock()
+	if len(s.warmupOrder) == 0 {
+		return "", false
+	}
+	sym := s.warmupOrder[0]
+	s.warmupOrder = s.warmupOrder[1:]
+	delete(s.warmupPending, sym)
+	return sym, true
+}
+
+// enqueueWarmup schedules a symbol for warm-up. Pending symbols are de-duplicated
+// and never dropped, however many rules are created at once.
 func (s *Service) enqueueWarmup(symbol string) {
 	if s.warmup == nil || strings.HasPrefix(symbol, "EVAL:") {
 		return
@@ -155,8 +80,16 @@ func (s *Service) enqueueWarmup(symbol string) {
 	if !s.shards[shardFor(symbol)].symbolNeedsWarmup(symbol) {
 		return
 	}
+	s.warmupMu.Lock()
+	if _, ok := s.warmupPending[symbol]; ok {
+		s.warmupMu.Unlock()
+		return
+	}
+	s.warmupPending[symbol] = struct{}{}
+	s.warmupOrder = append(s.warmupOrder, symbol)
+	s.warmupMu.Unlock()
 	select {
-	case s.warmupQueue <- symbol:
+	case s.warmupSignal <- struct{}{}:
 	default:
 	}
 }
@@ -173,17 +106,17 @@ func (s *Service) warmupSymbolSync(ctx context.Context, symbol string) error {
 			return ctx.Err()
 		default:
 		}
-		closes, err := s.warmup.FetchClosedCloses(ctx, symbol, iv, indicator.CloseRingCapacity)
+		bars, err := s.warmup.FetchClosedBars(ctx, symbol, iv, indicator.CloseRingCapacity)
 		if err != nil {
 			if s.log != nil {
 				s.log.Warn("warmup failed", "symbol", symbol, "interval", iv, "err", err)
 			}
 			continue
 		}
-		if len(closes) == 0 {
+		if len(bars) == 0 {
 			continue
 		}
-		s.shards[shardFor(symbol)].applyWarmup(symbol, iv, closes, specs)
+		s.shards[shardFor(symbol)].applyWarmup(symbol, iv, bars, specs)
 	}
 	return nil
 }

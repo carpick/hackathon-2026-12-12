@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/carpick/hackathon-2026-12-12/app/indicators"
@@ -49,13 +50,14 @@ type Client struct {
 	http         *http.Client
 	credits      *creditCounter
 	sf           singleflight.Group
-	mem          sync.Map // cacheKey -> []byte
 	cacheGet     func(ctx context.Context, key string) ([]byte, bool, error)
 	cachePut     func(ctx context.Context, key string, payload []byte, fetchedAt time.Time) error
 	clk          Clock
 	creditLimit  int
 	newsPath     string
-	newsDisabled bool
+	newsDisabled atomic.Bool
+
+	mem *memCache
 }
 
 type Option func(*Client)
@@ -95,6 +97,7 @@ func NewClient(apiKey string, opts ...Option) *Client {
 			},
 		},
 		clk:         systemClock{},
+		mem:         newMemCache(),
 		creditLimit: defaultCreditLimit,
 	}
 	for _, o := range opts {
@@ -149,12 +152,12 @@ func (c *Client) FetchJSON(ctx context.Context, endpoint string, params url.Valu
 
 // getCachedEphemeral is in-memory only (used for news polling buckets).
 func (c *Client) getCachedEphemeral(ctx context.Context, key string, fetch func() ([]byte, error)) ([]byte, error) {
-	if v, ok := c.mem.Load(key); ok {
-		return v.([]byte), nil
+	if v, ok := c.mem.Load(key, c.clk.Now()); ok {
+		return v, nil
 	}
 	v, err, _ := c.sf.Do(key, func() (any, error) {
-		if b, ok := c.mem.Load(key); ok {
-			return b.([]byte), nil
+		if b, ok := c.mem.Load(key, c.clk.Now()); ok {
+			return b, nil
 		}
 		b, err := fetch()
 		if err != nil {
@@ -166,7 +169,7 @@ func (c *Client) getCachedEphemeral(ctx context.Context, key string, fetch func(
 			}
 			return nil, twelvedataAPIError(b)
 		}
-		c.mem.Store(key, b)
+		c.mem.Store(key, b, c.clk.Now().Add(ephemeralTTL))
 		return b, nil
 	})
 	if err != nil {
@@ -176,20 +179,20 @@ func (c *Client) getCachedEphemeral(ctx context.Context, key string, fetch func(
 }
 
 func (c *Client) getCached(ctx context.Context, key string, fetch func() ([]byte, error)) ([]byte, error) {
-	if v, ok := c.mem.Load(key); ok {
-		return v.([]byte), nil
+	if v, ok := c.mem.Load(key, c.clk.Now()); ok {
+		return v, nil
 	}
 	if c.cacheGet != nil {
 		if b, ok, err := c.cacheGet(ctx, key); err == nil && ok {
 			if !errorJSON(b) {
-				c.mem.Store(key, b)
+				c.mem.Store(key, b, c.clk.Now().Add(memoryTTL))
 				return b, nil
 			}
 		}
 	}
 	v, err, _ := c.sf.Do(key, func() (any, error) {
-		if b, ok := c.mem.Load(key); ok {
-			return b.([]byte), nil
+		if b, ok := c.mem.Load(key, c.clk.Now()); ok {
+			return b, nil
 		}
 		b, err := fetch()
 		if err != nil {
@@ -198,7 +201,7 @@ func (c *Client) getCached(ctx context.Context, key string, fetch func() ([]byte
 		if errorJSON(b) {
 			return nil, twelvedataAPIError(b)
 		}
-		c.mem.Store(key, b)
+		c.mem.Store(key, b, c.clk.Now().Add(memoryTTL))
 		if c.cachePut != nil {
 			_ = c.cachePut(ctx, key, b, c.clk.Now())
 		}
@@ -212,6 +215,10 @@ func (c *Client) getCached(ctx context.Context, key string, fetch func() ([]byte
 
 func (c *Client) doRequest(ctx context.Context, path string, params url.Values, credits int) ([]byte, error) {
 	params.Del("_last_closed")
+	// Every endpoint authenticates with apikey; callers (news, fundamentals) may omit it.
+	if params.Get("apikey") == "" && c.apiKey != "" {
+		params.Set("apikey", c.apiKey)
+	}
 	var rateRetries int
 	for {
 		if err := c.credits.Wait(ctx, credits); err != nil {
@@ -224,7 +231,7 @@ func (c *Client) doRequest(ctx context.Context, path string, params url.Values, 
 		}
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, RedactSecret(err, c.apiKey)
 		}
 		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()

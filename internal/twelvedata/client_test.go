@@ -89,7 +89,7 @@ func TestErrorJSONNotCached(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
-	if _, ok := c.mem.Load("err-key"); ok {
+	if _, ok := c.mem.Load("err-key", c.clk.Now()); ok {
 		t.Fatal("error body cached in memory")
 	}
 	if puts.Load() != 0 {

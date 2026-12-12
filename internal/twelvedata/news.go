@@ -47,7 +47,7 @@ func (c *Client) newsEndpoint() string {
 func (c *Client) FetchNews(ctx context.Context, symbol string) ([]Article, error) {
 	params := url.Values{}
 	params.Set("symbol", symbol)
-	if c.newsDisabled {
+	if c.newsDisabled.Load() {
 		return nil, nil
 	}
 	key := newsCacheKey(symbol, c.clk.Now())
@@ -56,7 +56,7 @@ func (c *Client) FetchNews(ctx context.Context, symbol string) ([]Article, error
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "http 404") {
-			c.newsDisabled = true
+			c.newsDisabled.Store(true)
 			return nil, nil
 		}
 		return nil, err
@@ -191,7 +191,7 @@ func firstTime(m map[string]any, keys ...string) time.Time {
 
 // NewsDisabled reports whether news fetches are unavailable on this client.
 func (c *Client) NewsDisabled() bool {
-	return c.newsDisabled
+	return c.newsDisabled.Load()
 }
 
 // WrapHTTPStatus helps tests detect 404 without parsing bodies.
