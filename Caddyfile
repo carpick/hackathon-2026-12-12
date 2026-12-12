@@ -1,0 +1,15 @@
+{$DOMAIN:localhost} {
+	encode gzip
+
+	reverse_proxy app:8080 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		transport http {
+			read_timeout 60s
+			write_timeout 60s
+			dial_timeout 10s
+		}
+	}
+}

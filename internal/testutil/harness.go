@@ -28,7 +28,6 @@ import (
 type Harness struct {
 	DB        *storage.DB
 	Server    *httptest.Server
-	EvalTok   string
 	Stream    *stream.Service
 	StateRepo *streamrepo.Repository
 
@@ -63,8 +62,7 @@ func ReopenHarnessAt(t testing.TB, dbPath string) *Harness {
 
 func newHarnessWithDB(t testing.TB, db *storage.DB) *Harness {
 	t.Helper()
-	const evalTok = "test-eval-token"
-	cfg := config.Config{EvalToken: evalTok}
+	cfg := config.Config{}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ruleRepo := rulerepo.New(db.Writer, db.Reader)
 	alertRepo := alertrepo.New(db.Writer, db.Reader)
@@ -82,7 +80,7 @@ func newHarnessWithDB(t testing.TB, db *storage.DB) *Harness {
 		t.Fatalf("bootstrap stream: %v", err)
 	}
 	h := &Harness{
-		DB: db, EvalTok: evalTok, Stream: streamSvc, StateRepo: stateRepo,
+		DB: db, Stream: streamSvc, StateRepo: stateRepo,
 		closeStream: streamSvc.Close,
 	}
 	t.Cleanup(h.shutdown)

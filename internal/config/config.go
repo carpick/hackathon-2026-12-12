@@ -15,7 +15,6 @@ type Config struct {
 	TwelveDataCreditLimit int
 	TwelveDataNewsPath    string
 	WorkerPollInterval    time.Duration
-	EvalToken             string
 	LogLevel              string
 }
 
@@ -27,7 +26,6 @@ func Load() (Config, error) {
 		TwelveDataCreditLimit: envIntOr("TWELVEDATA_CREDIT_LIMIT", 610),
 		TwelveDataNewsPath:    envOr("TWELVEDATA_NEWS_PATH", "/news"),
 		WorkerPollInterval:    envDurationOr("WORKER_POLL_INTERVAL", 15*time.Second),
-		EvalToken:             os.Getenv("EVAL_TOKEN"),
 		LogLevel:              envOr("LOG_LEVEL", "info"),
 	}
 	if cfg.Port == "" {

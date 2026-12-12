@@ -1,73 +1,149 @@
-# hackathon-2026-12-12
+# Alert engine (hackathon 2026-12-12)
 
-Go alert engine (hackathon backend track).
+Go alert engine with an embedded Vite + React trader UI, SQLite persistence, Twelve Data market feeds, and a single production binary that serves the API, OpenAPI spec, docs page, and SPA.
 
-## Run locally
+## Levels completed (1–9)
+
+| Level | Capability | Status |
+| --- | --- | --- |
+| 1 | Daily price/indicators, `all`/`any`, backtest | Done |
+| 2 | Live WebSocket stream, one alert per edge | Done |
+| 3 | `kill -9` restart: rules, no duplicate alerts, stream recovers | Done |
+| 4 | Stream candles + incremental indicators (`sma`, `ema`, `rsi`, `macd`, `bbands`, `roc`) | Done |
+| 5 | Per-symbol rule index, bounded memory, sub-second eval path | Done |
+| 6 | Fundamentals via `field` in daily rules | Done |
+| 7 | Credit budget 610/min, SQLite-backed cache, 429 backoff | Done |
+| 8 | Earnings `field` + news rules (`{"news": {"contains": "..."}}`) | Done |
+| 9 | Embedded React UI at `/` | Done |
+
+Public eval cases in `evals/public_cases.json` go stale after **2026-12-13 00:00 UTC** (crypto/forex windows) and **2026-12-14 00:00 UTC** (US stocks), per `valid_until` / `valid_note` in that file.
+
+## Quick Start (local dev)
 
 ```bash
+cp .env.example .env   # set TWELVEDATA_API_KEY for live data / backtests
+make dev               # Go backend (air hot reload) + Vite UI on :5173
+```
+
+| Command | Purpose |
+| --- | --- |
+| `make help` | List all make targets |
+| `make dev` | Full-stack development with hot reload |
+| `make start` | Build web + Go (with `APP_VERSION`) and run a production-like server on `PORT` |
+| `make docker-up` | `docker compose up --build` (passes `APP_VERSION` to the image build) |
+| `make docker-down` | `docker compose down` (does not remove volumes) |
+| `make check` | Go + web checks before opening a PR |
+
+Vite proxies API routes to the Go server (`/users`, `/eval`, `/healthz`, `/openapi.yaml`, `/docs`). Use `http://localhost:5173` during `make dev`, or `http://localhost:8080` for `make start` / Docker.
+
+## Run locally (Go only)
+
+```bash
+cp .env.example .env
+go run . migrate
 go run . serve
 ```
 
-Environment:
+Open `http://127.0.0.1:8080/` (UI), `http://127.0.0.1:8080/openapi.yaml`, `http://127.0.0.1:8080/docs`.
+
+Build with an injected version:
+
+```bash
+go build -ldflags "-s -w -X github.com/carpick/hackathon-2026-12-12/internal/version.Version=v0.1.0-test" -o bin/alert-engine .
+```
+
+`GET /healthz` returns `{"status":"ok","version":"<APP_VERSION>"}`.
+
+### Environment variables
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `PORT` | `8080` | HTTP port |
-| `DB_PATH` | `./data/alerts.db` | SQLite file |
-| `TWELVEDATA_API_KEY` | — | Twelve Data API key (backtest / daily data) |
-| `TWELVEDATA_CREDIT_LIMIT` | `610` | Max Twelve Data credits per UTC minute |
-| `EVAL_TOKEN` | — | Bearer token for `POST /eval/ticks` |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `PORT` | `8080` | HTTP listen port |
+| `DB_PATH` | `./data/alerts.db` (local) | SQLite database (WAL mode); `/data/alerts.db` in Docker |
+| `TWELVEDATA_API_KEY` | — | Twelve Data API key (stream WS + daily worker) |
+| `TWELVEDATA_CREDIT_LIMIT` | `610` | Max API credits per UTC minute |
+| `TWELVEDATA_NEWS_PATH` | `/news` | News endpoint path |
+| `WORKER_POLL_INTERVAL` | `15s` | Daily/news scheduler poll interval |
+| `LOG_LEVEL` | `info` / `debug` in `.env.example` | `debug`, `info`, `warn`, `error` |
+| `DOMAIN` | `localhost` | Hostname for Caddy (compose / VPS) |
+| `APP_IMAGE` | `ghcr.io/carpick/hackathon-2026-12-12` | Container image (compose) |
+| `APP_VERSION` | `latest` / `dev` locally | Image tag or `-ldflags` version (`make start` defaults to `dev`) |
 
-Apply migrations:
+`POST /eval/ticks` is **unauthenticated** (matches the public eval runner).
 
-```bash
-go run . migrate
-```
-
-## API
-
-- `GET /healthz`
-- `GET /openapi.yaml`, `GET /docs`
-- `POST /users/{user_id}/rules`, `GET`, `DELETE`
-- `GET /users/{user_id}/alerts?since=<RFC3339>`
-- `GET /users/{user_id}/rules/{rule_id}/backtest?days=30` (daily / price-only stream; `days` ≤ 1000)
-- `POST /eval/ticks` (Bearer `EVAL_TOKEN`; synchronous all-or-nothing tick ingestion)
-
-Limits: rule bodies ≤ 1 MiB and tick batches ≤ 16 MiB (`413` above); indicator periods ≤ 500 for new rules.
+Limits: rule bodies ≤ 1 MiB and tick batches ≤ 16 MiB (`413` above); indicator periods ≤ 500 for new rules; backtest `days` ≤ 1000.
 Alert `triggered_at` / `detected_at` are RFC 3339 UTC with milliseconds in every mode; `detected_at` is stamped at commit.
 
-## Development
+## Docker Compose (local or VPS)
 
 ```bash
-make fmt vet test build
+cp .env.example .env
+# Edit .env: TWELVEDATA_API_KEY, DOMAIN (real host for HTTPS on VPS), APP_VERSION for deploys
+make docker-up
+# or: docker compose up --build -d
 ```
 
-Refresh local candle fixtures (all symbols for `D01–D13`):
+Services:
+
+- **app** — single Go binary (embedded `web/dist` + `api/openapi.yaml`), persistent volume `alert-data` at `/data`, `restart: always`, healthcheck on `/healthz`.
+- **caddy** — automatic HTTPS reverse proxy to `app:8080` on ports 80/443.
+
+Never run `docker compose down -v` in production; it deletes the SQLite WAL volume.
+
+## Public evals
+
+```bash
+cd evals
+python3 run_evals.py --url http://127.0.0.1:8080
+python3 run_evals.py --url http://127.0.0.1:8080 --only validation,crud,stream --save-state /tmp/eval_state.json
+# kill -9 the server, restart with the same DB_PATH, then:
+python3 run_evals.py --url http://127.0.0.1:8080 --after-restart /tmp/eval_state.json
+```
+
+Refresh candle fixtures (optional):
 
 ```bash
 TWELVEDATA_API_KEY=... go run ./evals/cmd/fetchcandles
 ```
 
-CI daily backtests use `TWELVEDATA_API_KEY` when set; otherwise `evals/public_candles.json` covers a fixture subset (`D01`, `D04`, `D08`, `D09`, `D10`, `D12`).
+## Architecture (judge questions)
 
-## Docker
+### How rules are indexed for each tick
+
+Stream rules are compiled into a **symbol → rules** map (`app/stream/index.go`). On every tick (WebSocket or `POST /eval/ticks`), the engine loads the current index snapshot and evaluates only `idx.BySymbol[tick.Symbol]` — not the full rule set. Live (non-`EVAL:`) symbols are tracked for WebSocket subscription; indicators needed per symbol are merged into `IndicatorSpecs`. The index is rebuilt when rules are created or deleted.
+
+### How duplicate alerts are prevented (including `kill -9`)
+
+- Each firing gets a deterministic `alert_id` (SHA-256 of rule, symbol, `triggered_at`) and is inserted with `INSERT OR IGNORE` (`internal/ids`, `app/alert/repository`).
+- Stream **matched** state and new alerts are persisted in **one SQLite WAL transaction** (`app/stream/committer.go` → `WithTx` + `CommitBatch` + alert inserts).
+- **kill -9 guarantee:** an uncommitted alert can be lost and may fire again after restart, but a committed alert and its `matched` transition are never duplicated — retries cannot create a second row with the same `alert_id`.
+
+### Twelve Data credits (610/min) and `429`
+
+The shared client (`internal/twelvedata/client.go`) uses a **credit counter** per UTC minute (`TWELVEDATA_CREDIT_LIMIT`, default 610). Each outbound call waits for budget before sending. On HTTP **429** or HTTP **200** JSON with `code: 429` / per-minute rate messages, the client backs off and **`WaitNextUTCMinute`** before retrying (no tight retry loop). Daily responses are cached in SQLite (`internal/marketcache`) to avoid repeat spends.
+
+### News rules & OpenAPI
+
+News rules use the same rules API with a condition leaf `{"news": {"contains": "substring"}}` (see `api/openapi.yaml` schemas `Condition` / `NewsCondition`). Machine-readable API: `/openapi.yaml` and human index at `/docs`.
+
+## CI / release
+
+- **Go CI** / **Web CI** on pull requests and `main` (not on version tags).
+- **`release.yml`** (push to `main`): runs Go + Web checks, computes the next SemVer tag from conventional commits since the last `v*.*.*` tag (no version commits to `main`), pushes an annotated tag + GitHub Release, then calls **`deploy.yml`**.
+- **`deploy.yml`**: builds the multi-stage image with `APP_VERSION=<tag>`, pushes to `ghcr.io/carpick/hackathon-2026-12-12:<tag>` and `:latest`, rolls out on the VPS over SSH, updates only `APP_VERSION` in `.env`, runs `docker compose up -d --remove-orphans`, and polls `/healthz` until `"version"` matches the tag.
+
+Manual rollback: GitHub Actions → **Deploy VPS** → `workflow_dispatch` with a previous `vX.Y.Z` tag.
+
+## Development
 
 ```bash
-docker compose up --build
+make fmt vet test build   # Go only
+make check                # Go + web (matches CI)
+cd web && npm ci && npm run build   # refresh web/dist before committing UI changes
+go test -race ./...
+golangci-lint run
 ```
 
-## Foundation (issue #4)
+CI daily backtests use `TWELVEDATA_API_KEY` when set; otherwise `evals/public_candles.json` covers a fixture subset.
 
-- SQLite WAL (`modernc.org/sqlite`), separate read/write pools
-- Deterministic `alert_id` via SHA-256 + `INSERT OR IGNORE`
-- Rule AST validation, mode classification (`daily` / `stream` / `news`)
-- Embedded UI stub at `/` with SPA fallback only for non-API paths
-
-## Stream pipeline (issue #5)
-
-- Sharded in-memory evaluation (16 shards) with copy-on-write `symbol → rules` index
-- Pure `engine.Eval(prevCtx, curCtx)` and per `(rule_id, symbol)` `matched` edge triggering
-- `POST /eval/ticks`: validates the full batch, then commits `symbol_state`, `rule_states`, and alerts in one transaction before `200`
-- Twelve Data WebSocket worker for non-`EVAL:` symbols (group-committed live writes every ~30ms)
-- Restart loads rules, `symbol_state`, and `rule_states` before serving; alert+`matched=true` commit is atomic — a crash before commit may lose one alert, not create duplicates
+Layout: `app/<domain>/{controller,service,repository,worker}`, `cmd/` cobra commands, `gin` middleware chain, `log/slog`.

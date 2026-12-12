@@ -2,6 +2,15 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+const apiTarget =
+  process.env.VITE_API_TARGET ??
+  `http://localhost:${process.env.PORT ?? '8080'}`
+
+const backendProxy = {
+  target: apiTarget,
+  changeOrigin: true,
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   base: '/',
@@ -11,22 +20,11 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/users': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/healthz': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/openapi.yaml': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
-      '/docs': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
+      '/users': backendProxy,
+      '/eval': backendProxy,
+      '/healthz': backendProxy,
+      '/openapi.yaml': backendProxy,
+      '/docs': backendProxy,
     },
   },
   test: {

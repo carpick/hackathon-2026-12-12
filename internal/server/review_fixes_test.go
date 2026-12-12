@@ -39,7 +39,7 @@ func TestOversizedBodiesRejected(t *testing.T) {
 
 	ticks := `{"ticks":[` + strings.Repeat(`{"symbol":"EVAL:A","price":1,"timestamp":"2026-12-12T15:00:00.000Z"},`, 300000) + `]}`
 	resp = doReq(t, http.MethodPost, h.Server.URL+"/eval/ticks", strings.NewReader(ticks), map[string]string{
-		"Content-Type": "application/json", "Authorization": "Bearer " + h.EvalTok,
+		"Content-Type": "application/json",
 	})
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
 		t.Fatalf("ticks: status %d want 413", resp.StatusCode)
