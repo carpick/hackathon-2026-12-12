@@ -3,10 +3,10 @@ package stream
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +29,7 @@ type Service struct {
 	commit  *committer
 	evalMu  sync.Mutex
 	nowFunc func() time.Time
+	warmup  WarmupFetcher
 
 	indexMu     sync.RWMutex
 	subscribers []func(live map[string]struct{})
@@ -72,11 +73,10 @@ func (s *Service) Bootstrap(ctx context.Context) error {
 		return err
 	}
 	for _, st := range syms {
-		var snap engine.EvalContext
-		if len(st.Snapshot) > 0 {
-			_ = json.Unmarshal(st.Snapshot, &snap)
+		specs := idx.IndicatorSpecs[st.Symbol]
+		if err := s.shards[shardFor(st.Symbol)].loadSymbol(st.Symbol, st.LastTickTS, st.Snapshot, specs); err != nil {
+			return err
 		}
-		s.shards[shardFor(st.Symbol)].loadSymbol(st.Symbol, st.LastTickTS, snap)
 	}
 	states, err := s.stateRepo.LoadRuleStates(ctx)
 	if err != nil {
@@ -85,6 +85,7 @@ func (s *Service) Bootstrap(ctx context.Context) error {
 	for _, rs := range states {
 		s.shards[shardFor(rs.Symbol)].loadMatched(rs.RuleID, rs.Symbol, rs.Matched)
 	}
+	s.WarmupLiveSymbols(ctx)
 	return nil
 }
 
@@ -141,6 +142,13 @@ func (s *Service) OnRuleCreated(ctx context.Context, rule rulerepo.Rule) error {
 	}
 	s.index.store(next)
 	s.notifyIndexWatchers(next.LiveSymbols)
+	for _, sym := range rule.Symbols {
+		if !strings.HasPrefix(sym, "EVAL:") {
+			go func(sym string) {
+				_ = s.WarmupSymbol(context.Background(), sym)
+			}(sym)
+		}
+	}
 	return nil
 }
 

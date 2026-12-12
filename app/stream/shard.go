@@ -8,6 +8,7 @@ import (
 
 	alertrepo "github.com/carpick/hackathon-2026-12-12/app/alert/repository"
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
+	"github.com/carpick/hackathon-2026-12-12/app/indicator"
 	streamrepo "github.com/carpick/hackathon-2026-12-12/app/stream/repository"
 	"github.com/carpick/hackathon-2026-12-12/internal/ids"
 	"github.com/carpick/hackathon-2026-12-12/internal/timefmt"
@@ -22,7 +23,12 @@ func shardFor(symbol string) int {
 type symbolMem struct {
 	hasState   bool
 	lastTickTS string
-	prevSnap   engine.EvalContext
+	lastPrice  float64
+	candles    map[string]*indicator.IntervalCandles
+	indEngine  *indicator.SymbolEngine
+	indPrev    map[string]float64
+	indCur     map[string]float64
+	specCount  int
 }
 
 type ruleKey struct {
@@ -82,11 +88,44 @@ func (s *shard) processSync(tick Tick, idx *RuleIndex, now time.Time) tickResult
 	return <-resp
 }
 
-func (s *shard) loadSymbol(sym string, lastTS string, snap engine.EvalContext) {
+func (s *shard) loadSymbol(sym string, lastTS string, snap json.RawMessage, specs []indicator.Spec) error {
+	price, intervals, err := indicator.DecodeSnapshot(snap)
+	if err != nil {
+		return err
+	}
+	if intervals == nil {
+		intervals = make(map[string]*indicator.IntervalCandles)
+	}
+	for _, iv := range indicator.StreamIntervals {
+		if intervals[iv] == nil {
+			intervals[iv] = &indicator.IntervalCandles{Interval: iv}
+		}
+	}
+	indPrev, indCur := indicator.ReplayFromCandles(toSpecs(specs), intervals)
+	sp := toSpecs(specs)
+	mem := &symbolMem{
+		hasState:   lastTS != "" || price != 0 || len(indCur) > 0,
+		lastTickTS: lastTS,
+		lastPrice:  price,
+		candles:    intervals,
+		indEngine:  indicator.NewSymbolEngine(sp),
+		indPrev:    indPrev,
+		indCur:     indCur,
+		specCount:  len(sp),
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	has := lastTS != "" || len(snap) > 0
-	s.symbols[sym] = &symbolMem{hasState: has, lastTickTS: lastTS, prevSnap: snap}
+	s.symbols[sym] = mem
+	s.mu.Unlock()
+	return nil
+}
+
+func toSpecs(specs []indicator.Spec) []indicator.Spec {
+	if len(specs) == 0 {
+		return nil
+	}
+	out := make([]indicator.Spec, len(specs))
+	copy(out, specs)
+	return out
 }
 
 func (s *shard) loadMatched(ruleID, symbol string, matched bool) {
@@ -111,15 +150,36 @@ func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time) tickResult {
 
 	mem := s.symbols[tick.Symbol]
 	if mem == nil {
-		mem = &symbolMem{}
+		mem = &symbolMem{
+			candles:   make(map[string]*indicator.IntervalCandles),
+			indPrev:   make(map[string]float64),
+			indCur:    make(map[string]float64),
+			indEngine: indicator.NewSymbolEngine(nil),
+		}
 		s.symbols[tick.Symbol] = mem
 	}
+	specs := idx.IndicatorSpecs[tick.Symbol]
+	s.ensureCandles(mem)
+	s.syncIndicatorEngine(mem, specs)
 
-	var prev engine.EvalContext
-	if mem.hasState {
-		prev = mem.prevSnap
+	prev := buildEvalContext(mem.lastPrice, mem.indPrev)
+	if !mem.hasState {
+		prev = nil
 	}
-	cur := engine.EvalContext{"price": tick.Price}
+
+	for _, iv := range indicator.StreamIntervals {
+		c := mem.candles[iv]
+		closed, didClose := c.OnTick(tick.Price, tick.Timestamp)
+		if didClose {
+			mem.indPrev = cloneMap(mem.indCur)
+			merged := mem.indEngine.OnClose(iv, closed)
+			for k, v := range merged {
+				mem.indCur[k] = v
+			}
+		}
+	}
+
+	cur := buildEvalContext(tick.Price, mem.indCur)
 
 	triggeredAt := timefmt.FormatUTC(tick.Timestamp)
 	detected := now.UTC()
@@ -145,7 +205,7 @@ func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time) tickResult {
 				Symbol:      tick.Symbol,
 				TriggeredAt: triggeredAt,
 				DetectedAt:  detectedAt,
-				Values:      valuesJSON(tick.Price),
+				Values:      valuesJSON(tick.Price, cur),
 			})
 			s.ruleMatched[key] = true
 			ruleUpdates = append(ruleUpdates, streamrepo.RuleState{
@@ -159,20 +219,98 @@ func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time) tickResult {
 		}
 	}
 
-	mem.prevSnap = cur
+	mem.lastPrice = tick.Price
 	mem.hasState = true
 	mem.lastTickTS = triggeredAt
 
+	snap, _ := indicator.EncodeSnapshot(tick.Price, mem.candles)
 	su := &streamrepo.SymbolState{
 		Symbol:     tick.Symbol,
 		LastTickTS: triggeredAt,
-		Snapshot:   snapshotJSON(cur),
+		Snapshot:   snap,
 		UpdatedAt:  nowStr,
 	}
 	return tickResult{symbolUpdate: su, ruleUpdates: ruleUpdates, alerts: alerts}
 }
 
-func snapshotJSON(ctx engine.EvalContext) json.RawMessage {
-	b, _ := json.Marshal(ctx)
-	return b
+func (s *shard) ensureCandles(mem *symbolMem) {
+	if mem.candles == nil {
+		mem.candles = make(map[string]*indicator.IntervalCandles)
+	}
+	for _, iv := range indicator.StreamIntervals {
+		if mem.candles[iv] == nil {
+			mem.candles[iv] = &indicator.IntervalCandles{Interval: iv}
+		}
+	}
+}
+
+func (s *shard) syncIndicatorEngine(mem *symbolMem, specs []indicator.Spec) {
+	sp := toSpecs(specs)
+	if len(sp) != mem.specCount {
+		mem.indEngine = indicator.NewSymbolEngine(sp)
+		for _, iv := range indicator.StreamIntervals {
+			mem.indEngine.Replay(iv, mem.candles[iv].Closes.Closes())
+		}
+		mem.indPrev, mem.indCur = indicator.ReplayFromCandles(sp, mem.candles)
+		mem.specCount = len(sp)
+	}
+}
+
+func (s *shard) applyWarmup(symbol string, interval string, closes []float64, specs []indicator.Spec) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mem := s.symbols[symbol]
+	if mem == nil {
+		mem = &symbolMem{
+			candles:   make(map[string]*indicator.IntervalCandles),
+			indPrev:   make(map[string]float64),
+			indCur:    make(map[string]float64),
+			indEngine: indicator.NewSymbolEngine(nil),
+		}
+		s.symbols[symbol] = mem
+	}
+	s.ensureCandles(mem)
+	c := mem.candles[interval]
+	if c == nil {
+		return
+	}
+	for _, cl := range closes {
+		c.Closes.Append(cl)
+	}
+	sp := toSpecs(specs)
+	mem.indEngine = indicator.NewSymbolEngine(sp)
+	for _, iv := range indicator.StreamIntervals {
+		mem.indEngine.Replay(iv, mem.candles[iv].Closes.Closes())
+	}
+	mem.indPrev, mem.indCur = indicator.ReplayFromCandles(sp, mem.candles)
+	mem.specCount = len(sp)
+}
+
+func buildEvalContext(price float64, ind map[string]float64) engine.EvalContext {
+	ctx := engine.EvalContext{"price": price}
+	for k, v := range ind {
+		ctx[k] = v
+	}
+	return ctx
+}
+
+func cloneMap(m map[string]float64) map[string]float64 {
+	if m == nil {
+		return make(map[string]float64)
+	}
+	out := make(map[string]float64, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func valuesJSON(price float64, ctx engine.EvalContext) json.RawMessage {
+	out := make(map[string]float64, len(ctx)+1)
+	for k, v := range ctx {
+		out[k] = v
+	}
+	out["price"] = price
+	b, _ := json.Marshal(out)
+	return json.RawMessage(b)
 }

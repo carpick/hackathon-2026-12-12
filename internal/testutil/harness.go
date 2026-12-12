@@ -35,13 +35,13 @@ type Harness struct {
 	once        sync.Once
 }
 
-func NewHarness(t *testing.T) *Harness {
+func NewHarness(t testing.TB) *Harness {
 	t.Helper()
 	dir := t.TempDir()
 	return NewHarnessAt(t, filepath.Join(dir, "test.db"))
 }
 
-func NewHarnessAt(t *testing.T, dbPath string) *Harness {
+func NewHarnessAt(t testing.TB, dbPath string) *Harness {
 	t.Helper()
 	db, err := storage.Open(dbPath)
 	if err != nil {
@@ -50,7 +50,7 @@ func NewHarnessAt(t *testing.T, dbPath string) *Harness {
 	return newHarnessWithDB(t, db)
 }
 
-func ReopenHarnessAt(t *testing.T, dbPath string) *Harness {
+func ReopenHarnessAt(t testing.TB, dbPath string) *Harness {
 	t.Helper()
 	db, err := storage.Open(dbPath)
 	if err != nil {
@@ -59,7 +59,7 @@ func ReopenHarnessAt(t *testing.T, dbPath string) *Harness {
 	return newHarnessWithDB(t, db)
 }
 
-func newHarnessWithDB(t *testing.T, db *storage.DB) *Harness {
+func newHarnessWithDB(t testing.TB, db *storage.DB) *Harness {
 	t.Helper()
 	const evalTok = "test-eval-token"
 	cfg := config.Config{EvalToken: evalTok}

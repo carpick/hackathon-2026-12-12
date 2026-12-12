@@ -1,11 +1,11 @@
 package stream
 
 import (
-	"encoding/json"
 	"strings"
 	"sync/atomic"
 
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
+	"github.com/carpick/hackathon-2026-12-12/app/indicator"
 	rulerepo "github.com/carpick/hackathon-2026-12-12/app/rule/repository"
 )
 
@@ -21,8 +21,10 @@ type CompiledRule struct {
 
 // RuleIndex maps symbols to active stream rules and tracks live WS symbols.
 type RuleIndex struct {
-	BySymbol    map[string][]*CompiledRule
-	LiveSymbols map[string]struct{}
+	BySymbol       map[string][]*CompiledRule
+	LiveSymbols    map[string]struct{}
+	IndicatorSpecs map[string][]indicator.Spec
+	NeedsIntraday  map[string]struct{}
 }
 
 type indexHolder struct {
@@ -33,7 +35,12 @@ func (h *indexHolder) load() *RuleIndex {
 	if idx := h.ptr.Load(); idx != nil {
 		return idx
 	}
-	empty := &RuleIndex{BySymbol: map[string][]*CompiledRule{}, LiveSymbols: map[string]struct{}{}}
+	empty := &RuleIndex{
+		BySymbol:       map[string][]*CompiledRule{},
+		LiveSymbols:    map[string]struct{}{},
+		IndicatorSpecs: map[string][]indicator.Spec{},
+		NeedsIntraday:  map[string]struct{}{},
+	}
 	return empty
 }
 
@@ -43,8 +50,10 @@ func (h *indexHolder) store(idx *RuleIndex) {
 
 func buildIndex(rules []rulerepo.Rule) (*RuleIndex, error) {
 	idx := &RuleIndex{
-		BySymbol:    make(map[string][]*CompiledRule),
-		LiveSymbols: make(map[string]struct{}),
+		BySymbol:       make(map[string][]*CompiledRule),
+		LiveSymbols:    make(map[string]struct{}),
+		IndicatorSpecs: make(map[string][]indicator.Spec),
+		NeedsIntraday:  make(map[string]struct{}),
 	}
 	for _, r := range rules {
 		if r.Mode != engine.ModeStream {
@@ -62,6 +71,10 @@ func buildIndex(rules []rulerepo.Rule) (*RuleIndex, error) {
 				Condition: cond,
 			}
 			idx.BySymbol[sym] = append(idx.BySymbol[sym], cr)
+			if specs := engine.CollectIntradayIndicators(cond); len(specs) > 0 {
+				idx.NeedsIntraday[sym] = struct{}{}
+				idx.IndicatorSpecs[sym] = mergeSpecs(idx.IndicatorSpecs[sym], specs)
+			}
 			if !strings.HasPrefix(sym, "EVAL:") {
 				idx.LiveSymbols[sym] = struct{}{}
 			}
@@ -70,23 +83,32 @@ func buildIndex(rules []rulerepo.Rule) (*RuleIndex, error) {
 	return idx, nil
 }
 
+func mergeSpecs(cur []indicator.Spec, add []engine.IndicatorOperand) []indicator.Spec {
+	seen := map[string]struct{}{}
+	for _, s := range cur {
+		seen[s.InstanceKey()] = struct{}{}
+	}
+	for _, op := range add {
+		sp := indicator.Spec{IndicatorOperand: op}
+		if _, ok := seen[sp.InstanceKey()]; ok {
+			continue
+		}
+		seen[sp.InstanceKey()] = struct{}{}
+		cur = append(cur, sp)
+	}
+	return cur
+}
+
 func cloneIndexAdd(idx *RuleIndex, cr *CompiledRule) *RuleIndex {
-	next := &RuleIndex{
-		BySymbol:    make(map[string][]*CompiledRule, len(idx.BySymbol)+1),
-		LiveSymbols: make(map[string]struct{}, len(idx.LiveSymbols)+1),
-	}
-	for sym, rules := range idx.BySymbol {
-		cp := make([]*CompiledRule, len(rules))
-		copy(cp, rules)
-		next.BySymbol[sym] = cp
-	}
-	for sym := range idx.LiveSymbols {
-		next.LiveSymbols[sym] = struct{}{}
-	}
+	next := cloneIndexShell(idx)
 	sym := cr.Symbol
 	list := append([]*CompiledRule{}, next.BySymbol[sym]...)
 	list = append(list, cr)
 	next.BySymbol[sym] = list
+	if specs := engine.CollectIntradayIndicators(cr.Condition); len(specs) > 0 {
+		next.NeedsIntraday[sym] = struct{}{}
+		next.IndicatorSpecs[sym] = mergeSpecs(next.IndicatorSpecs[sym], specs)
+	}
 	if !strings.HasPrefix(sym, "EVAL:") {
 		next.LiveSymbols[sym] = struct{}{}
 	}
@@ -95,8 +117,10 @@ func cloneIndexAdd(idx *RuleIndex, cr *CompiledRule) *RuleIndex {
 
 func cloneIndexRemoveRule(idx *RuleIndex, ruleID string) *RuleIndex {
 	next := &RuleIndex{
-		BySymbol:    make(map[string][]*CompiledRule),
-		LiveSymbols: make(map[string]struct{}),
+		BySymbol:       make(map[string][]*CompiledRule),
+		LiveSymbols:    make(map[string]struct{}),
+		IndicatorSpecs: make(map[string][]indicator.Spec),
+		NeedsIntraday:  make(map[string]struct{}),
 	}
 	for sym, rules := range idx.BySymbol {
 		filtered := make([]*CompiledRule, 0, len(rules))
@@ -110,12 +134,39 @@ func cloneIndexRemoveRule(idx *RuleIndex, ruleID string) *RuleIndex {
 			if !strings.HasPrefix(sym, "EVAL:") {
 				next.LiveSymbols[sym] = struct{}{}
 			}
+			for _, rule := range filtered {
+				if specs := engine.CollectIntradayIndicators(rule.Condition); len(specs) > 0 {
+					next.NeedsIntraday[sym] = struct{}{}
+					next.IndicatorSpecs[sym] = mergeSpecs(next.IndicatorSpecs[sym], specs)
+				}
+			}
 		}
 	}
 	return next
 }
 
-func valuesJSON(price float64) json.RawMessage {
-	b, _ := json.Marshal(map[string]float64{"price": price})
-	return json.RawMessage(b)
+func cloneIndexShell(idx *RuleIndex) *RuleIndex {
+	next := &RuleIndex{
+		BySymbol:       make(map[string][]*CompiledRule, len(idx.BySymbol)),
+		LiveSymbols:    make(map[string]struct{}, len(idx.LiveSymbols)),
+		IndicatorSpecs: make(map[string][]indicator.Spec, len(idx.IndicatorSpecs)),
+		NeedsIntraday:  make(map[string]struct{}, len(idx.NeedsIntraday)),
+	}
+	for sym, rules := range idx.BySymbol {
+		cp := make([]*CompiledRule, len(rules))
+		copy(cp, rules)
+		next.BySymbol[sym] = cp
+	}
+	for sym := range idx.LiveSymbols {
+		next.LiveSymbols[sym] = struct{}{}
+	}
+	for sym, specs := range idx.IndicatorSpecs {
+		cp := make([]indicator.Spec, len(specs))
+		copy(cp, specs)
+		next.IndicatorSpecs[sym] = cp
+	}
+	for sym := range idx.NeedsIntraday {
+		next.NeedsIntraday[sym] = struct{}{}
+	}
+	return next
 }

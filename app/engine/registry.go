@@ -50,7 +50,7 @@ func resolveIndicator(op Operand, prev, cur EvalContext) (float64, bool) {
 	if op.Indicator == nil {
 		return 0, false
 	}
-	key := indicatorKey(*op.Indicator)
+	key := IndicatorContextKey(*op.Indicator)
 	if cur != nil {
 		if v, ok := cur[key]; ok {
 			return v, true

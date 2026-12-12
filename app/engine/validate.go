@@ -211,6 +211,7 @@ func validateIndicator(path string, raw json.RawMessage) error {
 	}
 	allowed := map[string]struct{}{
 		"name": {}, "interval": {}, "time_period": {}, "output": {},
+		"fast_period": {}, "slow_period": {}, "signal_period": {}, "sd": {},
 	}
 	if err := disallowUnknown(raw, allowed); err != nil {
 		return fmt.Errorf("%s: %v", path, err)
@@ -218,15 +219,62 @@ func validateIndicator(path string, raw json.RawMessage) error {
 	if strings.TrimSpace(ind.Name) == "" {
 		return fmt.Errorf("%s.name: is required", path)
 	}
-	if ind.TimePeriod <= 0 {
-		return fmt.Errorf("%s.time_period: must be greater than 0", path)
-	}
 	if _, ok := allowedIntervals[ind.Interval]; !ok {
 		return fmt.Errorf("%s.interval: %q is not supported, use one of 1min, 5min, 1h, 1day", path, ind.Interval)
 	}
 	if _, intraday := intradayIntervals[ind.Interval]; intraday {
 		if _, ok := streamIndicators[ind.Name]; !ok {
 			return fmt.Errorf("%s.name: %q is not computed locally for stream intervals, use one of sma, ema, rsi, macd, bbands, roc", path, ind.Name)
+		}
+	}
+	switch ind.Name {
+	case "macd":
+		if ind.TimePeriod > 0 {
+			return fmt.Errorf("%s.time_period: must not be set for macd, use fast_period, slow_period, signal_period", path)
+		}
+		f, s, sig := MACDPeriods(ind)
+		if f <= 0 || s <= 0 || sig <= 0 {
+			return fmt.Errorf("%s: macd periods must be greater than 0", path)
+		}
+		if f >= s {
+			return fmt.Errorf("%s: fast_period must be less than slow_period", path)
+		}
+		out := MACDOutput(ind)
+		if ind.Output != nil {
+			valid := false
+			for _, o := range MACDOutputs() {
+				if o == out {
+					valid = true
+					break
+				}
+			}
+			if !valid {
+				return fmt.Errorf("%s.output: %q is not valid for macd, use macd, macd_signal, or macd_hist", path, out)
+			}
+		}
+	case "bbands":
+		if ind.TimePeriod <= 0 {
+			return fmt.Errorf("%s.time_period: must be greater than 0", path)
+		}
+		if ind.SD < 0 || (ind.SD != 0 && !ValidatedNumeric(ind.SD)) {
+			return fmt.Errorf("%s.sd: must be a positive number", path)
+		}
+		out := BBandsOutput(ind)
+		if ind.Output != nil {
+			valid := false
+			for _, o := range BBandsOutputs() {
+				if o == out {
+					valid = true
+					break
+				}
+			}
+			if !valid {
+				return fmt.Errorf("%s.output: %q is not valid for bbands, use upper_band, middle_band, or lower_band", path, out)
+			}
+		}
+	default:
+		if ind.TimePeriod <= 0 {
+			return fmt.Errorf("%s.time_period: must be greater than 0", path)
 		}
 	}
 	return nil
