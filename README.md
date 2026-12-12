@@ -14,7 +14,8 @@ Environment:
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP port |
 | `DB_PATH` | `./data/alerts.db` | SQLite file |
-| `TWELVEDATA_API_KEY` | — | Twelve Data API key (later levels) |
+| `TWELVEDATA_API_KEY` | — | Twelve Data API key (backtest / daily data) |
+| `TWELVEDATA_CREDIT_LIMIT` | `610` | Max Twelve Data credits per UTC minute |
 | `EVAL_TOKEN` | — | Bearer token for `POST /eval/ticks` |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 
@@ -38,6 +39,14 @@ go run . migrate
 ```bash
 make fmt vet test build
 ```
+
+Refresh local candle fixtures (all symbols for `D01–D13`):
+
+```bash
+TWELVEDATA_API_KEY=... go run ./evals/cmd/fetchcandles
+```
+
+CI daily backtests use `TWELVEDATA_API_KEY` when set; otherwise `evals/public_candles.json` covers a fixture subset (`D01`, `D04`, `D08`, `D09`, `D10`, `D12`).
 
 ## Docker
 

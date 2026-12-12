@@ -8,6 +8,7 @@ import (
 	alertctrl "github.com/carpick/hackathon-2026-12-12/app/alert/controller"
 	alertrepo "github.com/carpick/hackathon-2026-12-12/app/alert/repository"
 	alertsvc "github.com/carpick/hackathon-2026-12-12/app/alert/service"
+	"github.com/carpick/hackathon-2026-12-12/app/backtest"
 	rulectl "github.com/carpick/hackathon-2026-12-12/app/rule/controller"
 	rulerepo "github.com/carpick/hackathon-2026-12-12/app/rule/repository"
 	rulesvc "github.com/carpick/hackathon-2026-12-12/app/rule/service"
@@ -16,8 +17,10 @@ import (
 	streamrepo "github.com/carpick/hackathon-2026-12-12/app/stream/repository"
 	"github.com/carpick/hackathon-2026-12-12/app/stream/worker"
 	"github.com/carpick/hackathon-2026-12-12/internal/config"
+	"github.com/carpick/hackathon-2026-12-12/internal/marketcache"
 	"github.com/carpick/hackathon-2026-12-12/internal/server"
 	"github.com/carpick/hackathon-2026-12-12/internal/storage"
+	"github.com/carpick/hackathon-2026-12-12/internal/twelvedata"
 	"github.com/spf13/cobra"
 )
 
@@ -55,8 +58,19 @@ func init() {
 			wsWorker.Start()
 			defer wsWorker.Stop()
 
+			ruleSvc := rulesvc.New(ruleRepo)
+			if cfg.TwelveDataAPIKey != "" {
+				cacheRepo := marketcache.New(db.Writer)
+				td := twelvedata.NewClient(cfg.TwelveDataAPIKey,
+					twelvedata.WithCreditLimit(cfg.TwelveDataCreditLimit),
+					twelvedata.WithCache(cacheRepo.Get, cacheRepo.Put),
+				)
+				var market backtest.MarketData = td
+				ruleSvc.SetBacktest(market, nil)
+			}
+
 			deps := server.Deps{
-				Rule:   rulectl.New(log, rulesvc.New(ruleRepo), ruleRepo, streamSvc),
+				Rule:   rulectl.New(log, ruleSvc, ruleRepo, streamSvc),
 				Alert:  alertctrl.New(alertsvc.New(alertRepo)),
 				Stream: streamctrl.New(streamSvc),
 			}

@@ -1,0 +1,69 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/carpick/hackathon-2026-12-12/app/backtest"
+	"github.com/carpick/hackathon-2026-12-12/app/engine"
+)
+
+// SetBacktest wires market data and optional clock for /backtest.
+func (s *Service) SetBacktest(market backtest.MarketData, clock func() time.Time) {
+	s.market = market
+	s.clock = clock
+}
+
+func (s *Service) Backtest(ctx context.Context, userID, ruleID string, days int) ([]backtest.Alert, error) {
+	if days <= 0 {
+		return nil, validationError("days must be positive")
+	}
+	rule, err := s.repo.Get(ctx, userID, ruleID)
+	if err != nil {
+		return nil, err
+	}
+	cond, err := engine.ParseStoredCondition(rule.Condition)
+	if err != nil {
+		return nil, fmt.Errorf("stored rule invalid")
+	}
+	if ok, reason := engine.BacktestAllowed(cond, rule.Mode); !ok {
+		return nil, validationError(reason)
+	}
+	if s.market == nil {
+		return []backtest.Alert{}, nil
+	}
+	now := time.Now().UTC()
+	if s.clock != nil {
+		now = s.clock().UTC()
+	}
+	return backtest.Run(ctx, backtest.Rule{
+		Symbols:   rule.Symbols,
+		Condition: cond,
+	}, backtest.Options{
+		Days:   days,
+		Now:    now,
+		Market: s.market,
+	})
+}
+
+type validationError string
+
+func (e validationError) Error() string { return string(e) }
+
+func IsValidation(err error) bool {
+	_, ok := err.(validationError)
+	return ok
+}
+
+func ParseDays(raw string) (int, error) {
+	if raw == "" {
+		return 30, nil
+	}
+	d, err := strconv.Atoi(raw)
+	if err != nil || d <= 0 {
+		return 0, validationError("days must be a positive integer")
+	}
+	return d, nil
+}

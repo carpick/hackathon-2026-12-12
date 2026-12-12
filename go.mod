@@ -5,6 +5,7 @@ go 1.23.0
 require (
 	github.com/gin-gonic/gin v1.10.0
 	github.com/spf13/cobra v1.8.1
+	golang.org/x/sync v0.15.0
 	modernc.org/sqlite v1.34.5
 )
 

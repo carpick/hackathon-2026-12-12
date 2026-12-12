@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	alertctrl "github.com/carpick/hackathon-2026-12-12/app/alert/controller"
 	alertrepo "github.com/carpick/hackathon-2026-12-12/app/alert/repository"
@@ -21,6 +22,7 @@ import (
 	"github.com/carpick/hackathon-2026-12-12/internal/config"
 	"github.com/carpick/hackathon-2026-12-12/internal/server"
 	"github.com/carpick/hackathon-2026-12-12/internal/storage"
+	"github.com/carpick/hackathon-2026-12-12/internal/twelvedata"
 )
 
 type Harness struct {
@@ -66,6 +68,14 @@ func newHarnessWithDB(t testing.TB, db *storage.DB) *Harness {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ruleRepo := rulerepo.New(db.Writer, db.Reader)
 	alertRepo := alertrepo.New(db.Writer, db.Reader)
+
+	ruleSvc := rulesvc.New(ruleRepo)
+	fixturePath := filepath.Join("..", "..", "evals", "public_candles.json")
+	if fx, err := twelvedata.NewFixtureClient(fixturePath); err == nil {
+		ref := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+		ruleSvc.SetBacktest(fx, func() time.Time { return ref })
+	}
+
 	stateRepo := streamrepo.New(db.Writer, db.Reader)
 	streamSvc := stream.NewService(log, stateRepo, alertRepo, ruleRepo)
 	if err := streamSvc.Bootstrap(context.Background()); err != nil {
@@ -77,7 +87,7 @@ func newHarnessWithDB(t testing.TB, db *storage.DB) *Harness {
 	}
 	t.Cleanup(h.shutdown)
 	deps := server.Deps{
-		Rule:   rulectl.New(log, rulesvc.New(ruleRepo), ruleRepo, streamSvc),
+		Rule:   rulectl.New(log, ruleSvc, ruleRepo, streamSvc),
 		Alert:  alertctrl.New(alertsvc.New(alertRepo)),
 		Stream: streamctrl.New(streamSvc),
 	}

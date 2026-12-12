@@ -87,10 +87,10 @@ func itoa(n int) string {
 	return string(buf[i:])
 }
 
-func opGT(a, _, b, _ float64) bool  { return a > b }
-func opGTE(a, _, b, _ float64) bool { return a >= b }
-func opLT(a, _, b, _ float64) bool  { return a < b }
-func opLTE(a, _, b, _ float64) bool { return a <= b }
+func opGT(_, a, _, b float64) bool  { return a > b }
+func opGTE(_, a, _, b float64) bool { return a >= b }
+func opLT(_, a, _, b float64) bool  { return a < b }
+func opLTE(_, a, _, b float64) bool { return a <= b }
 
 func opCrossesAbove(leftPrev, leftCur, rightPrev, rightCur float64) bool {
 	return leftPrev <= rightPrev && leftCur > rightCur
