@@ -170,6 +170,8 @@ post_ticks '{"ticks":[],"extra":1}'
 
 Use dedicated user `USER=eval-ticks-qa`. Create rules via normal API on `EVAL:*` symbols.
 
+Public `POST /eval/ticks` (no `Authorization` / no `EVAL_TOKEN`) matches the updated hackathon spec; execute §2 against a build where the backend has removed eval `BearerAuth` (`internal/server/server.go`, `api/openapi.yaml`, `TestEvalTicksAuth`). Until that PR merges to `main`, expect `401` from current servers.
+
 ### 2.1 Public access without `Authorization` → `200`
 
 ```bash
@@ -179,7 +181,13 @@ curl -sS -w '\nHTTP %{http_code}\n' -X POST "$URL/eval/ticks" \
 
 **Expect:** `200` `{"accepted":0}`.
 
-### 2.2 Out-of-order mid-batch — all-or-nothing
+### 2.2 *(Retired)* — Missing Bearer → `401`
+
+*(2.2–2.3 retired: Bearer auth removed from hackathon spec.)*
+
+### 2.3 *(Retired)* — Bad Bearer → `401`
+
+### 2.4 Out-of-order mid-batch — all-or-nothing
 
 **Setup:** Rule `EVAL:ORD` — `price gt 0`. Send one good tick, note alert count, then poisoned batch.
 
@@ -197,7 +205,7 @@ AFTER=$(alerts_since "2026-12-12T14:00:00Z")
 
 **Expect:** Second request `400` with `ticks[1]:` or similar timestamp before previous; `BEFORE` equals `AFTER` (no extra alerts / no partial candle state).
 
-### 2.3 Edge-trigger dedup: `false → true → true` (no duplicate)
+### 2.5 Edge-trigger dedup: `false → true → true` (no duplicate)
 
 **Rule:** always true after first tick — `price gt -1` on `EVAL:DEDUP`.
 
@@ -214,7 +222,7 @@ alerts_since "2026-12-12T15:00:00Z" | python3 -c "import sys,json; a=json.load(s
 
 **Expect:** Exactly **1** alert for this `rule_id`; further ticks while true do not add alerts.
 
-### 2.4 Re-arm: `true → false → true`
+### 2.6 Re-arm: `true → false → true`
 
 **Rule:** `crosses_above` `1.085` on `EVAL:REARM`.
 
@@ -231,9 +239,9 @@ post_ticks '{"ticks":[
 
 **Expect:** **2** alerts with different `triggered_at`; not 3 or 4.
 
-### 2.5 `crosses_above` — no fire on first tick
+### 2.7 `crosses_above` — no fire on first tick
 
-**Rule:** same as 2.4, only first tick below threshold.
+**Rule:** same as 2.6, only first tick below threshold.
 
 ```bash
 export USER='eval-cross-qa'
@@ -243,7 +251,7 @@ post_ticks '{"ticks":[{"symbol":"EVAL:CROSS","price":1.090,"timestamp":"2026-12-
 
 **Expect:** **0** alerts (no prior sample to cross from).
 
-### 2.6 `crosses_below` — symmetric
+### 2.8 `crosses_below` — symmetric
 
 ```bash
 create_rule '{"name":"cross-below","symbols":["EVAL:CB"],"condition":{"left":{"price":{}},"op":"crosses_below","right":{"value":1.085}}}'
@@ -255,7 +263,7 @@ post_ticks '{"ticks":[
 
 **Expect:** **1** alert on second tick only.
 
-### 2.7 `triggered_at` ≤ `detected_at`
+### 2.9 `triggered_at` ≤ `detected_at`
 
 After any firing batch, parse alerts and assert for each: `triggered_at` and `detected_at` RFC 3339 UTC; `triggered_at` ≤ `detected_at`.
 
@@ -498,4 +506,4 @@ Test at **`1440×900`**, **`768×1024`**, **`390×844`** (DevTools device mode).
 
 ---
 
-*Aligned with `api/openapi.yaml`, `app/engine/validate.go`, and `evals/run_evals.py` (`POST /eval/ticks` is public; no `--token`).*
+*Aligned with `api/openapi.yaml` and `app/engine/validate.go` once the backend public-API PR merges (`POST /eval/ticks` without Bearer). `evals/run_evals.py` is from the hackathon spec pack (this repo has `evals/public_cases.json` only).*
