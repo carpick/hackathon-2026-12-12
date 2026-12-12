@@ -1,30 +1,50 @@
 import { Activity, LayoutDashboard, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api } from './api/client.ts'
+import { UserSwitcher } from './components/UserSwitcher.tsx'
 import { USER_ID_STORAGE_KEY } from './config.ts'
 import { Dashboard } from './features/dashboard/Dashboard.tsx'
 import { RuleBuilder } from './features/builder/RuleBuilder.tsx'
+import {
+  DEFAULT_USER_ID,
+  initializeActiveUser,
+  syncUserToUrl,
+  touchUser,
+} from './lib/userRegistry.ts'
 
 type HealthState = 'loading' | 'ok' | 'error'
 
 type Tab = 'dashboard' | 'rules'
 
-function loadUserId(): string {
+function loadUserIdSync(): string {
   try {
     const stored = localStorage.getItem(USER_ID_STORAGE_KEY)
     const trimmed = stored?.trim()
-    return trimmed || 'trader-1'
+    return trimmed || DEFAULT_USER_ID
   } catch {
-    return 'trader-1'
+    return DEFAULT_USER_ID
   }
 }
 
 export default function App() {
   const [health, setHealth] = useState<HealthState>('loading')
-  const [userId, setUserId] = useState(loadUserId)
+  const [userId, setUserId] = useState(loadUserIdSync)
   const [tab, setTab] = useState<Tab>('dashboard')
   const [rulesRefreshToken, setRulesRefreshToken] = useState(0)
-  const [createdRuleId, setCreatedRuleId] = useState<string | null>(null)
+  const [createdRule, setCreatedRule] = useState<{
+    userId: string
+    ruleId: string
+  } | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void initializeActiveUser().then((id) => {
+      if (!cancelled) setUserId(id)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -41,19 +61,16 @@ export default function App() {
     }
   }, [])
 
-  const onUserIdChange = useCallback((value: string) => {
-    const next = value.trim() || 'trader-1'
-    setUserId(next)
-    try {
-      localStorage.setItem(USER_ID_STORAGE_KEY, next)
-    } catch {
-      /* ignore quota / private mode */
-    }
+  const onWorkspaceSwitch = useCallback((nextUserId: string) => {
+    setUserId(nextUserId)
+    setCreatedRule(null)
+    syncUserToUrl(nextUserId)
+    void touchUser(nextUserId)
   }, [])
 
-  const onRuleCreated = useCallback((ruleId: string) => {
+  const onRuleCreated = useCallback((ruleId: string, ownerId: string) => {
     setRulesRefreshToken((t) => t + 1)
-    setCreatedRuleId(ruleId)
+    setCreatedRule({ userId: ownerId, ruleId })
     setTab('dashboard')
   }, [])
 
@@ -77,17 +94,11 @@ export default function App() {
               <p className="text-xs text-zinc-500">Trader alert rules &amp; monitoring</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <label className="flex items-center gap-2 text-sm text-zinc-400">
-              <span>User</span>
-              <input
-                className="w-40 max-w-full rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-100 outline-none ring-emerald-500/40 focus:ring-2"
-                value={userId}
-                onChange={(e) => onUserIdChange(e.target.value)}
-                spellCheck={false}
-                aria-label="User ID"
-              />
-            </label>
+          <div className="flex min-w-0 flex-wrap items-center gap-4">
+            <div className="flex min-w-0 max-w-[min(100%,14rem)] items-center gap-2 text-sm text-zinc-400">
+              <span className="shrink-0">Workspace</span>
+              <UserSwitcher userId={userId} onSwitch={onWorkspaceSwitch} />
+            </div>
             <span className="inline-flex items-center gap-2 rounded-full border border-zinc-800 px-3 py-1 text-xs text-zinc-300">
               <span
                 className={`h-2 w-2 rounded-full ${healthDot}`}
@@ -127,8 +138,10 @@ export default function App() {
             userId={userId}
             onOpenBuilder={() => setTab('rules')}
             rulesRefreshToken={rulesRefreshToken}
-            createdRuleId={createdRuleId}
-            onDismissCreatedRule={() => setCreatedRuleId(null)}
+            createdRuleId={
+              createdRule?.userId === userId ? createdRule.ruleId : null
+            }
+            onDismissCreatedRule={() => setCreatedRule(null)}
           />
         ) : (
           <RuleBuilder userId={userId} onRuleCreated={onRuleCreated} />

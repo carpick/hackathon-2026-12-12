@@ -22,7 +22,7 @@ type SubmitState =
 
 export function RuleBuilder(props: {
   userId: string
-  onRuleCreated?: (ruleId: string) => void
+  onRuleCreated?: (ruleId: string, ownerId: string) => void
 }) {
   const [name, setName] = useState('')
   const [symbols, setSymbols] = useState<string[]>(['EUR/USD'])
@@ -87,7 +87,7 @@ export function RuleBuilder(props: {
       const client = createApiClient()
       const res = await client.createRule(props.userId, body)
       setSubmit({ kind: 'success', ruleId: res.rule_id })
-      props.onRuleCreated?.(res.rule_id)
+      props.onRuleCreated?.(res.rule_id, props.userId)
     } catch (e) {
       if (e instanceof ApiError) {
         setSubmit({ kind: 'error', message: e.body.error })
