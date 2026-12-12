@@ -3,24 +3,27 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
 type Config struct {
-	Port             string
-	DBPath           string
-	TwelveDataAPIKey string
-	EvalToken        string
-	LogLevel         string
+	Port                  string
+	DBPath                string
+	TwelveDataAPIKey      string
+	TwelveDataCreditLimit int
+	EvalToken             string
+	LogLevel              string
 }
 
 func Load() (Config, error) {
 	cfg := Config{
-		Port:             envOr("PORT", "8080"),
-		DBPath:           envOr("DB_PATH", "./data/alerts.db"),
-		TwelveDataAPIKey: os.Getenv("TWELVEDATA_API_KEY"),
-		EvalToken:        os.Getenv("EVAL_TOKEN"),
-		LogLevel:         envOr("LOG_LEVEL", "info"),
+		Port:                  envOr("PORT", "8080"),
+		DBPath:                envOr("DB_PATH", "./data/alerts.db"),
+		TwelveDataAPIKey:      os.Getenv("TWELVEDATA_API_KEY"),
+		TwelveDataCreditLimit: envIntOr("TWELVEDATA_CREDIT_LIMIT", 610),
+		EvalToken:             os.Getenv("EVAL_TOKEN"),
+		LogLevel:              envOr("LOG_LEVEL", "info"),
 	}
 	if cfg.Port == "" {
 		return cfg, fmt.Errorf("PORT must not be empty")
@@ -33,4 +36,16 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func envIntOr(key string, def int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
 }

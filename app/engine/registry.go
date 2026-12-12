@@ -32,25 +32,37 @@ func resolveValue(op Operand, _, cur EvalContext) (float64, bool) {
 	return *op.Value, true
 }
 
-func resolvePrice(_ Operand, _, cur EvalContext) (float64, bool) {
-	v, ok := cur["price"]
+func resolvePrice(_ Operand, prev, cur EvalContext) (float64, bool) {
+	ctx := cur
+	if ctx == nil {
+		ctx = prev
+	}
+	v, ok := ctx["price"]
 	return v, ok
 }
 
-func resolveIndicator(op Operand, _, cur EvalContext) (float64, bool) {
+func resolveIndicator(op Operand, prev, cur EvalContext) (float64, bool) {
 	if op.Indicator == nil {
 		return 0, false
 	}
 	key := indicatorKey(*op.Indicator)
-	v, ok := cur[key]
+	ctx := cur
+	if ctx == nil {
+		ctx = prev
+	}
+	v, ok := ctx[key]
 	return v, ok
 }
 
-func resolveField(op Operand, _, cur EvalContext) (float64, bool) {
+func resolveField(op Operand, prev, cur EvalContext) (float64, bool) {
 	if op.Field == nil {
 		return 0, false
 	}
-	v, ok := cur["field:"+*op.Field]
+	ctx := cur
+	if ctx == nil {
+		ctx = prev
+	}
+	v, ok := ctx["field:"+*op.Field]
 	return v, ok
 }
 
@@ -84,10 +96,10 @@ func itoa(n int) string {
 	return string(buf[i:])
 }
 
-func opGT(a, _, b, _ float64) bool  { return a > b }
-func opGTE(a, _, b, _ float64) bool { return a >= b }
-func opLT(a, _, b, _ float64) bool  { return a < b }
-func opLTE(a, _, b, _ float64) bool { return a <= b }
+func opGT(_, a, _, b float64) bool  { return a > b }
+func opGTE(_, a, _, b float64) bool { return a >= b }
+func opLT(_, a, _, b float64) bool  { return a < b }
+func opLTE(_, a, _, b float64) bool { return a <= b }
 
 func opCrossesAbove(leftPrev, leftCur, rightPrev, rightCur float64) bool {
 	return leftPrev <= rightPrev && leftCur > rightCur

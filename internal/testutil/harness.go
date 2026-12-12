@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	alertctrl "github.com/carpick/hackathon-2026-12-12/app/alert/controller"
 	alertrepo "github.com/carpick/hackathon-2026-12-12/app/alert/repository"
@@ -16,6 +17,7 @@ import (
 	"github.com/carpick/hackathon-2026-12-12/internal/config"
 	"github.com/carpick/hackathon-2026-12-12/internal/server"
 	"github.com/carpick/hackathon-2026-12-12/internal/storage"
+	"github.com/carpick/hackathon-2026-12-12/internal/twelvedata"
 )
 
 type Harness struct {
@@ -39,8 +41,14 @@ func NewHarness(t *testing.T) *Harness {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ruleRepo := rulerepo.New(db.Writer, db.Reader)
 	alertRepo := alertrepo.New(db.Writer, db.Reader)
+	ruleSvc := rulesvc.New(ruleRepo)
+	fixturePath := filepath.Join("..", "..", "evals", "public_candles.json")
+	if fx, err := twelvedata.NewFixtureClient(fixturePath); err == nil {
+		ref := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+		ruleSvc.SetBacktest(fx, func() time.Time { return ref })
+	}
 	deps := server.Deps{
-		Rule:  rulectl.New(rulesvc.New(ruleRepo)),
+		Rule:  rulectl.New(ruleSvc),
 		Alert: alertctrl.New(alertsvc.New(alertRepo)),
 	}
 	router := server.NewRouter(cfg, log, deps)

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
+	"github.com/carpick/hackathon-2026-12-12/app/backtest"
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
 	"github.com/carpick/hackathon-2026-12-12/app/rule/repository"
 	"github.com/carpick/hackathon-2026-12-12/internal/ids"
@@ -12,7 +14,9 @@ import (
 )
 
 type Service struct {
-	repo *repository.Repository
+	repo   *repository.Repository
+	market backtest.MarketData
+	clock  func() time.Time
 }
 
 func New(repo *repository.Repository) *Service {

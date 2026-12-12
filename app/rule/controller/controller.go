@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/carpick/hackathon-2026-12-12/app/engine"
 	"github.com/carpick/hackathon-2026-12-12/app/rule/service"
 	"github.com/gin-gonic/gin"
 )
@@ -59,23 +58,23 @@ func (c *Controller) Delete(ctx *gin.Context) {
 func (c *Controller) Backtest(ctx *gin.Context) {
 	userID := ctx.Param("user_id")
 	ruleID := ctx.Param("rule_id")
-	rule, err := c.svc.GetForBacktest(ctx.Request.Context(), userID, ruleID)
+	days, err := service.ParseDays(ctx.Query("days"))
+	if err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	alerts, err := c.svc.Backtest(ctx.Request.Context(), userID, ruleID, days)
 	if err != nil {
 		if service.IsNotFound(err) {
 			ctx.JSON(http.StatusNotFound, gin.H{"error": "rule not found"})
 			return
 		}
+		if service.IsValidation(err) {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
-	cond, err := engine.ParseStoredCondition(rule.Condition)
-	if err != nil {
-		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "stored rule invalid"})
-		return
-	}
-	if ok, reason := engine.BacktestAllowed(cond, rule.Mode); !ok {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": reason})
-		return
-	}
-	ctx.JSON(http.StatusOK, gin.H{"alerts": []any{}})
+	ctx.JSON(http.StatusOK, gin.H{"alerts": alerts})
 }
