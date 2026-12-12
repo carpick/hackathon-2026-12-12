@@ -1,8 +1,25 @@
 # hackathon-2026-12-12
 
-Go alert engine (hackathon backend track).
+Go alert engine (hackathon backend track) with an embedded Vite + React UI.
 
-## Run locally
+## Quick Start (local dev)
+
+```bash
+cp .env.example .env   # set TWELVEDATA_API_KEY for live data / backtests
+make dev               # Go backend (air hot reload) + Vite UI on :5173
+```
+
+| Command | Purpose |
+| --- | --- |
+| `make help` | List all make targets |
+| `make dev` | Full-stack development with hot reload |
+| `make start` | Build web + Go and run a production-like server on `PORT` |
+| `make docker-up` | `docker compose up --build` |
+| `make check` | Go + web checks before opening a PR |
+
+Vite proxies API routes to the Go server (`/users`, `/eval`, `/healthz`, `/openapi.yaml`, `/docs`). Use `http://localhost:5173` during `make dev`, or `http://localhost:8080` for `make start` / Docker.
+
+## Run locally (Go only)
 
 ```bash
 go run . serve
@@ -37,7 +54,8 @@ go run . migrate
 ## Development
 
 ```bash
-make fmt vet test build
+make fmt vet test build   # Go only
+make check                # Go + web (matches CI)
 ```
 
 Refresh local candle fixtures (all symbols for `D01–D13`):
