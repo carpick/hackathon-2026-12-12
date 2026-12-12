@@ -17,7 +17,7 @@ on:
         type: string
 
 concurrency:
-  group: deploy-vps
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
@@ -79,25 +79,90 @@ jobs:
             if [ ! -f .env ]; then
               cp .env.example .env
             fi
+
+            PREV_VERSION=""
             if grep -q '^APP_VERSION=' .env; then
-              sed -i "s/^APP_VERSION=.*/APP_VERSION=${TAG}/" .env
-            else
-              echo "APP_VERSION=${TAG}" >> .env
+              PREV_VERSION=$(grep '^APP_VERSION=' .env | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
             fi
+
+            backup_alerts_db() {
+              if docker compose ps app --status running -q 2>/dev/null | grep -q .; then
+                docker compose exec -T app sh -c 'if [ -f /data/alerts.db ]; then cp -f /data/alerts.db /data/alerts.db.bak; fi'
+              elif docker compose ps -a app -q 2>/dev/null | grep -q .; then
+                docker compose run --rm --no-deps -T app sh -c 'if [ -f /data/alerts.db ]; then cp -f /data/alerts.db /data/alerts.db.bak; fi' || true
+              fi
+            }
+            backup_alerts_db || true
+
+            set_app_version() {
+              local ver="$1"
+              if grep -q '^APP_VERSION=' .env; then
+                sed -i "s/^APP_VERSION=.*/APP_VERSION=${ver}/" .env
+              else
+                echo "APP_VERSION=${ver}" >> .env
+              fi
+            }
+
+            restore_prev_env() {
+              if [ -n "$PREV_VERSION" ]; then
+                set_app_version "$PREV_VERSION"
+              elif grep -q '^APP_VERSION=' .env; then
+                sed -i '/^APP_VERSION=/d' .env
+              fi
+            }
+
             if ! grep -q '^APP_IMAGE=' .env; then
               echo "APP_IMAGE=ghcr.io/carpick/hackathon-2026-12-12" >> .env
             fi
+
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            docker compose pull
-            docker compose up -d --remove-orphans
-            for i in $(seq 1 36); do
-              body=$(docker compose exec -T app curl -fsS "http://127.0.0.1:8080/healthz" 2>/dev/null || true)
-              ver=$(echo "$body" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-              if [ "$ver" = "$TAG" ]; then
-                echo "Smoke check passed: version $ver"
-                exit 0
+
+            set_app_version "$TAG"
+            if ! docker compose pull app; then
+              echo "docker compose pull app failed"
+              restore_prev_env
+              exit 1
+            fi
+
+            smoke_check_version() {
+              local expect_ver="$1"
+              for i in $(seq 1 36); do
+                body=$(docker compose exec -T app curl -fsS "http://127.0.0.1:8080/healthz" 2>/dev/null || true)
+                ver=$(echo "$body" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+                if [ "$ver" = "$expect_ver" ]; then
+                  echo "Smoke check passed: version $ver"
+                  return 0
+                fi
+                sleep 5
+              done
+              echo "Smoke check failed: /healthz version did not become $expect_ver"
+              return 1
+            }
+
+            rollback_on_failure() {
+              echo "Deploy failure diagnostics:"
+              docker compose ps -a || true
+              docker compose logs app --tail=60 || true
+              if [ -n "$PREV_VERSION" ] && [ "$PREV_VERSION" != "$TAG" ]; then
+                echo "Rolling back APP_VERSION to $PREV_VERSION"
+                set_app_version "$PREV_VERSION"
+                if docker compose up -d --no-build --remove-orphans; then
+                  if smoke_check_version "$PREV_VERSION"; then
+                    echo "Rollback successful; production restored to $PREV_VERSION"
+                  else
+                    echo "Rollback smoke check failed for $PREV_VERSION"
+                  fi
+                else
+                  echo "docker compose up -d failed during rollback"
+                fi
               fi
-              sleep 5
-            done
-            echo "Smoke check failed: /healthz version did not become $TAG"
-            exit 1
+              exit 1
+            }
+
+            if ! docker compose up -d --no-build --remove-orphans; then
+              rollback_on_failure
+            fi
+
+            if ! smoke_check_version "$TAG"; then
+              rollback_on_failure
+            fi
