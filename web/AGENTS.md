@@ -58,7 +58,7 @@ Serialize create-rule payloads with `serializeCondition` / `strictConditionJson`
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `VITE_ENABLE_NEWS_RULES` | `false` | When `true`, UI may expose `{"news":{...}}` conditions (#8). |
+| `VITE_ENABLE_NEWS_RULES` | `true` | News preset and "News" condition chip (`{"news":{...}}`). Set to `false` at build time to hide them. |
 
 ## Verification
 

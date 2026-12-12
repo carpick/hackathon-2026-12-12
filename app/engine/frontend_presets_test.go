@@ -12,6 +12,9 @@ func TestFrontendTraderPresetsValidate(t *testing.T) {
 		[]byte(`{"name":"Crypto Momentum","symbols":["BTC/USD"],"condition":{"left":{"price":{}},"op":"crosses_above","right":{"value":90000}}}`),
 		[]byte(`{"name":"Daily Trend","symbols":["AAPL"],"condition":{"left":{"price":{}},"op":"gt","right":{"indicator":{"name":"sma","interval":"1day","time_period":20}}}}`),
 		[]byte(`{"name":"Valuation & Earnings","symbols":["AAPL"],"condition":{"all":[{"left":{"field":"statistics.valuations_metrics.trailing_pe"},"op":"lt","right":{"value":35}},{"left":{"field":"earnings.earnings.0.surprise_prc"},"op":"gt","right":{"value":0}}]}}`),
+		[]byte(`{"name":"Breaking News","symbols":["TSLA"],"condition":{"news":{}}}`),
+		// The builder wraps the root in a group before sending.
+		[]byte(`{"name":"Breaking News","symbols":["TSLA"],"condition":{"all":[{"news":{}}]}}`),
 	}
 
 	for i, raw := range bodies {
