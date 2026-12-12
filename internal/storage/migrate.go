@@ -13,6 +13,9 @@ import (
 var migrationFS embed.FS
 
 func Migrate(db *sql.DB) error {
+	if err := ensureSchemaMigrations(db); err != nil {
+		return err
+	}
 	entries, err := migrationFS.ReadDir("migrations")
 	if err != nil {
 		return fmt.Errorf("read migrations dir: %w", err)
@@ -49,6 +52,14 @@ func Migrate(db *sql.DB) error {
 		}
 	}
 	return nil
+}
+
+func ensureSchemaMigrations(db *sql.DB) error {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+		name TEXT PRIMARY KEY,
+		applied_at TEXT NOT NULL
+	)`)
+	return err
 }
 
 func loadAppliedMigrations(db *sql.DB) (map[string]bool, error) {
