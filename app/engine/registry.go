@@ -44,7 +44,7 @@ func resolveIndicator(op Operand, ctx EvalContext) (float64, bool) {
 	if op.Indicator == nil || ctx == nil {
 		return 0, false
 	}
-	key := indicatorKey(*op.Indicator)
+	key := IndicatorContextKey(*op.Indicator)
 	v, ok := ctx[key]
 	return v, ok
 }

@@ -45,6 +45,7 @@ func init() {
 			stateRepo := streamrepo.New(db.Writer, db.Reader)
 
 			streamSvc := stream.NewService(log, stateRepo, alertRepo, ruleRepo)
+			streamSvc.SetWarmupFetcher(stream.NewHTTPWarmupFetcher(cfg.TwelveDataAPIKey))
 			if err := streamSvc.Bootstrap(context.Background()); err != nil {
 				return err
 			}

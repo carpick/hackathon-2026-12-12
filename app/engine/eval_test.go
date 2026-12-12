@@ -17,7 +17,6 @@ func TestEvalMissingCurOperandNotFromPrev(t *testing.T) {
 		t.Fatal("operand missing in cur must be false, not read from prev")
 	}
 }
-
 func TestEvalCrossesWithPrev(t *testing.T) {
 	raw := []byte(`{"left":{"price":{}},"op":"crosses_above","right":{"value":0}}`)
 	cond, err := validateCondition("condition", raw)
