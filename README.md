@@ -44,6 +44,8 @@ go run . migrate
 go run . serve
 ```
 
+Both commands read `./.env` from the working directory; variables already set in the environment win over the file. Without `TWELVEDATA_API_KEY` the server logs a warning, the live stream and daily scheduler stay idle, and backtest returns `503`.
+
 Open `http://127.0.0.1:8080/` (UI), `http://127.0.0.1:8080/openapi.yaml`, `http://127.0.0.1:8080/docs`.
 
 Build with an injected version:
