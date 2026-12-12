@@ -275,6 +275,17 @@ func EncodeSnapshot(price float64, intervals map[string]*IntervalCandles, indPre
 	return json.Marshal(wrapper)
 }
 
+func isV2Snapshot(probe map[string]json.RawMessage) bool {
+	if len(probe) == 0 {
+		return false
+	}
+	_, hasV := probe["v"]
+	_, hasIntervals := probe["intervals"]
+	_, hasIndPrev := probe["ind_prev"]
+	_, hasIndCur := probe["ind_cur"]
+	return hasV || hasIntervals || hasIndPrev || hasIndCur
+}
+
 func DecodeSnapshot(raw []byte) (price float64, intervals map[string]*IntervalCandles, indPrev, indCur map[string]float64, err error) {
 	if len(raw) == 0 {
 		return 0, nil, nil, nil, nil
@@ -283,7 +294,7 @@ func DecodeSnapshot(raw []byte) (price float64, intervals map[string]*IntervalCa
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return 0, nil, nil, nil, err
 	}
-	if _, ok := probe["intervals"]; !ok {
+	if !isV2Snapshot(probe) {
 		var flat map[string]float64
 		if err := json.Unmarshal(raw, &flat); err != nil {
 			return 0, nil, nil, nil, err
