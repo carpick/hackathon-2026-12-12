@@ -233,7 +233,7 @@ func TestRestartR01R02R03(t *testing.T) {
 	}
 }
 
-func postRule(t *testing.T, h *testutil.Harness, user, body string) string {
+func postRule(t testing.TB, h *testutil.Harness, user, body string) string {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, h.Server.URL+"/users/"+user+"/rules", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -253,7 +253,7 @@ func postRule(t *testing.T, h *testutil.Harness, user, body string) string {
 	return out.RuleID
 }
 
-func postTicks(t *testing.T, h *testutil.Harness, body string) {
+func postTicks(t testing.TB, h *testutil.Harness, body string) {
 	t.Helper()
 	if strings.HasPrefix(strings.TrimSpace(body), "[") {
 		body = `{"ticks":` + body + `}`

@@ -3,10 +3,10 @@ package stream
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,9 +29,14 @@ type Service struct {
 	commit  *committer
 	evalMu  sync.Mutex
 	nowFunc func() time.Time
+	warmup  WarmupFetcher
 
 	indexMu     sync.RWMutex
 	subscribers []func(live map[string]struct{})
+
+	warmupStop  chan struct{}
+	warmupQueue chan string
+	warmupWG    sync.WaitGroup
 }
 
 func NewService(log *slog.Logger, stateRepo stateStore, alertRepo *alertrepo.Repository, ruleRepo *rulerepo.Repository) *Service {
@@ -47,6 +52,8 @@ func NewService(log *slog.Logger, stateRepo stateStore, alertRepo *alertrepo.Rep
 		s.shards[i] = newShard()
 	}
 	s.commit = newCommitter(stateRepo, alertRepo, log)
+	s.warmupStop = make(chan struct{})
+	s.warmupQueue = make(chan string, 256)
 	return s
 }
 
@@ -74,11 +81,10 @@ func (s *Service) Bootstrap(ctx context.Context) error {
 		return err
 	}
 	for _, st := range syms {
-		var snap engine.EvalContext
-		if len(st.Snapshot) > 0 {
-			_ = json.Unmarshal(st.Snapshot, &snap)
+		specs := idx.IndicatorSpecs[st.Symbol]
+		if err := s.shards[shardFor(st.Symbol)].loadSymbol(st.Symbol, st.LastTickTS, st.Snapshot, specs); err != nil {
+			return err
 		}
-		s.shards[shardFor(st.Symbol)].loadSymbol(st.Symbol, st.LastTickTS, snap)
 	}
 	states, err := s.stateRepo.LoadRuleStates(ctx)
 	if err != nil {
@@ -87,10 +93,18 @@ func (s *Service) Bootstrap(ctx context.Context) error {
 	for _, rs := range states {
 		s.shards[shardFor(rs.Symbol)].loadMatched(rs.RuleID, rs.Symbol, rs.Matched)
 	}
+	s.startWarmupLoop(ctx)
+	s.WarmupLiveSymbols(ctx)
 	return nil
 }
 
 func (s *Service) Close() {
+	select {
+	case <-s.warmupStop:
+	default:
+		close(s.warmupStop)
+	}
+	s.warmupWG.Wait()
 	if s.commit != nil {
 		s.commit.stopAndFlush()
 	}
@@ -151,6 +165,11 @@ func (s *Service) OnRuleCreated(ctx context.Context, rule rulerepo.Rule) error {
 	live := cloneSymbolSet(next.LiveSymbols)
 	s.indexMu.Unlock()
 	s.notifyIndexWatchers(live)
+	for _, sym := range rule.Symbols {
+		if !strings.HasPrefix(sym, "EVAL:") {
+			s.enqueueWarmup(sym)
+		}
+	}
 	return nil
 }
 
