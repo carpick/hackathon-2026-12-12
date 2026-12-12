@@ -19,7 +19,10 @@ type SubmitState =
   | { kind: 'success'; ruleId: string }
   | { kind: 'error'; message: string }
 
-export function RuleBuilder(props: { userId: string }) {
+export function RuleBuilder(props: {
+  userId: string
+  onRuleCreated?: (ruleId: string) => void
+}) {
   const [name, setName] = useState('')
   const [symbols, setSymbols] = useState<string[]>(['EUR/USD'])
   const [condition, setCondition] = useState<Condition>(() =>
@@ -71,6 +74,7 @@ export function RuleBuilder(props: { userId: string }) {
       const client = createApiClient()
       const res = await client.createRule(props.userId, body)
       setSubmit({ kind: 'success', ruleId: res.rule_id })
+      props.onRuleCreated?.(res.rule_id)
     } catch (e) {
       if (e instanceof ApiError) {
         setSubmit({ kind: 'error', message: e.body.error })
@@ -172,6 +176,7 @@ export function RuleBuilder(props: { userId: string }) {
             <code className="rounded bg-zinc-900 px-1 font-mono text-emerald-200">
               {submit.ruleId}
             </code>
+            . Switched to Dashboard to view active rules.
           </p>
         )}
         {submit.kind === 'error' && (
