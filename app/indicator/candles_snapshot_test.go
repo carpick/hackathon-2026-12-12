@@ -18,7 +18,7 @@ func TestDecodeSnapshotV2WithoutIntervalsIndMaps(t *testing.T) {
 	if price != 1.0789 {
 		t.Fatalf("price %v want 1.0789", price)
 	}
-	if intervals != nil && len(intervals) != 0 {
+	if len(intervals) != 0 {
 		t.Fatalf("expected no intervals, got %+v", intervals)
 	}
 	if len(indPrev) != 1 || indPrev[rsi5m14] != 49.43527936390704 {
@@ -38,19 +38,17 @@ func TestDecodeSnapshotV2PriceOnly(t *testing.T) {
 	if price != 47768.6 {
 		t.Fatalf("price %v", price)
 	}
-	if intervals != nil && len(intervals) != 0 {
+	if len(intervals) != 0 {
 		t.Fatalf("intervals %+v", intervals)
 	}
-	if indPrev != nil && len(indPrev) != 0 {
+	if len(indPrev) != 0 {
 		t.Fatalf("indPrev %+v", indPrev)
 	}
-	if indCur != nil && len(indCur) != 0 {
+	if len(indCur) != 0 {
 		t.Fatalf("indCur %+v", indCur)
 	}
-	if indCur != nil {
-		if _, ok := indCur["v"]; ok {
-			t.Fatal("v leaked into indCur")
-		}
+	if _, ok := indCur["v"]; ok {
+		t.Fatal("v leaked into indCur")
 	}
 }
 
@@ -93,10 +91,10 @@ func TestDecodeSnapshotLegacyFlat(t *testing.T) {
 	if price != 42.5 {
 		t.Fatalf("price %v", price)
 	}
-	if intervals != nil && len(intervals) != 0 {
+	if len(intervals) != 0 {
 		t.Fatalf("intervals %+v", intervals)
 	}
-	if indPrev != nil && len(indPrev) != 0 {
+	if len(indPrev) != 0 {
 		t.Fatalf("indPrev %+v", indPrev)
 	}
 	if indCur == nil || indCur["price"] != 42.5 {
@@ -117,7 +115,7 @@ func TestEncodeDecodeRoundTripV2NoIntervals(t *testing.T) {
 	if price != 1.5 {
 		t.Fatalf("price %v", price)
 	}
-	if intervals != nil && len(intervals) != 0 {
+	if len(intervals) != 0 {
 		t.Fatalf("intervals %+v", intervals)
 	}
 	if len(indPrev) != 1 || len(indCur) != 1 {
