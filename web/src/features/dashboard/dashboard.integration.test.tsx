@@ -115,11 +115,7 @@ describe('dashboard integration', () => {
   })
 
   async function switchWorkspace(toUserId: string) {
-    const triggers = screen.getAllByRole('button', { name: /^Workspace /i })
-    const trigger = triggers[0]
-    if (!trigger) {
-      throw new Error('Workspace switcher trigger not found')
-    }
+    const trigger = screen.getByRole('button', { name: /^Workspace /i })
     fireEvent.click(trigger)
     const input = await screen.findByLabelText(/switch or add user/i)
     fireEvent.change(input, { target: { value: toUserId } })
