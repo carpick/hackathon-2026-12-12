@@ -1,15 +1,44 @@
 services:
-  alert-engine:
-    build: .
+  app:
+    image: ${APP_IMAGE:-ghcr.io/carpick/hackathon-2026-12-12}:${APP_VERSION:-latest}
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
     restart: always
-    ports:
-      - "8080:8080"
+    env_file:
+      - .env
     environment:
-      PORT: "8080"
-      DB_PATH: /data/alerts.db
-      LOG_LEVEL: info
+      PORT: ${PORT:-8080}
+      DB_PATH: ${DB_PATH:-/data/alerts.db}
     volumes:
       - alert-data:/data
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
 
 volumes:
   alert-data:
+  caddy_data:
+  caddy_config:

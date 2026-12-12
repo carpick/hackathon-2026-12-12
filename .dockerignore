@@ -1,0 +1,11 @@
+.git
+.github
+**/*.md
+docs/
+evals/cmd/
+bin/
+*.db
+*.db-journal
+web/node_modules
+web/.env
+web/.env.*

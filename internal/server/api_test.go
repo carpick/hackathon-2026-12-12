@@ -264,27 +264,36 @@ func TestHealthOpenAPIDocsAndUI(t *testing.T) {
 	}
 }
 
-func TestEvalTicksAuth(t *testing.T) {
+func TestEvalTicksNoAuth(t *testing.T) {
 	h := testutil.NewHarness(t)
 	req, _ := http.NewRequest(http.MethodPost, h.Server.URL+"/eval/ticks", strings.NewReader(`{"ticks":[]}`))
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("want 401 got %d", resp.StatusCode)
-	}
-
-	req, _ = http.NewRequest(http.MethodPost, h.Server.URL+"/eval/ticks", strings.NewReader(`{"ticks":[]}`))
-	req.Header.Set("Authorization", "Bearer "+h.EvalTok)
-	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("want 200 got %d", resp.StatusCode)
+		t.Fatalf("want 200 without Authorization got %d", resp.StatusCode)
+	}
+}
+
+func TestHealthzVersion(t *testing.T) {
+	h := testutil.NewHarness(t)
+	resp, err := http.Get(h.Server.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Status  string `json:"status"`
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Status != "ok" || out.Version == "" {
+		t.Fatalf("healthz %+v", out)
 	}
 }
 

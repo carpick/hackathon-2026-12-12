@@ -1,0 +1,148 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+jobs:
+  go-ci:
+    if: github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[skip release]')
+    runs-on: ubuntu-latest
+    env:
+      TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: go vet
+        run: go vet ./...
+      - name: go build
+        run: go build ./...
+      - name: go test
+        run: go test -race ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v6
+        with:
+          version: latest
+
+  web-ci:
+    if: github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[skip release]')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: Verify committed dist matches build
+        run: git diff --exit-code -- dist
+
+  tag-and-release:
+    needs: [go-ci, web-ci]
+    if: github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]') && !contains(github.event.head_commit.message, '[skip release]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      created: ${{ steps.meta.outputs.created }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute SemVer tag
+        id: meta
+        run: |
+          set -euo pipefail
+          EXISTING=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)
+          if [ -n "$EXISTING" ]; then
+            echo "tag=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            echo "HEAD already tagged $EXISTING; skipping release."
+            exit 0
+          fi
+
+          LATEST=$(git tag -l 'v*.*.*' --sort=-v:refname | head -1 || true)
+          if [ -z "$LATEST" ]; then
+            MAJOR=0; MINOR=1; PATCH=0
+          else
+            VER="${LATEST#v}"
+            MAJOR="${VER%%.*}"; REST="${VER#*.}"
+            MINOR="${REST%%.*}"; PATCH="${REST#*.}"
+          fi
+
+          RANGE="${LATEST:-}"
+          if [ -n "$RANGE" ]; then
+            RANGE="$RANGE..HEAD"
+          else
+            RANGE="HEAD"
+          fi
+
+          BUMP=patch
+          while IFS= read -r subject; do
+            [ -z "$subject" ] && continue
+            if echo "$subject" | grep -qiE 'BREAKING CHANGE' || echo "$subject" | grep -qE '^[a-zA-Z]+!:'; then
+              BUMP=major
+            elif [ "$BUMP" != "major" ] && echo "$subject" | grep -qE '^feat:'; then
+              BUMP=minor
+            fi
+          done < <(git log $RANGE --pretty=%s)
+
+          if [ "$BUMP" = "major" ]; then
+            if [ "$MAJOR" -eq 0 ]; then
+              MINOR=$((MINOR + 1)); PATCH=0
+            else
+              MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
+            fi
+          elif [ "$BUMP" = "minor" ]; then
+            MINOR=$((MINOR + 1)); PATCH=0
+          else
+            PATCH=$((PATCH + 1))
+          fi
+
+          TAG="v${MAJOR}.${MINOR}.${PATCH}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+          echo "Next tag: $TAG (since ${LATEST:-<none>}, bump=$BUMP)"
+
+      - name: Create annotated tag and GitHub Release
+        if: steps.meta.outputs.created == 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" --generate-notes --title "$TAG"
+
+      - name: Skip deploy (already tagged)
+        if: steps.meta.outputs.created != 'true'
+        run: echo "No new tag; deploy skipped."
+
+  deploy:
+    needs: tag-and-release
+    if: needs.tag-and-release.outputs.created == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: ${{ needs.tag-and-release.outputs.tag }}
+    secrets: inherit
