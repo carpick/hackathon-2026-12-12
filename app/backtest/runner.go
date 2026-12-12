@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	dailysvc "github.com/carpick/hackathon-2026-12-12/app/daily/service"
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
 	"github.com/carpick/hackathon-2026-12-12/app/indicators"
 	"github.com/carpick/hackathon-2026-12-12/internal/twelvedata"
@@ -15,6 +16,11 @@ import (
 // MarketData loads daily candles for a symbol.
 type MarketData interface {
 	DailySeries(ctx context.Context, symbol string, outputsize int, lastClosed string) ([]indicators.Candle, error)
+}
+
+// FieldData optionally resolves fundamental field operands.
+type FieldData interface {
+	ResolveField(ctx context.Context, symbol, fieldRef string) (float64, bool, error)
 }
 
 // Alert is one backtest firing (triggered_at is YYYY-MM-DD).
@@ -34,6 +40,7 @@ type Options struct {
 	Now      time.Time
 	Lookback int
 	Market   MarketData
+	Fields   FieldData
 }
 
 // Run evaluates the rule over the recent daily window per symbol.
@@ -65,7 +72,7 @@ func Run(ctx context.Context, rule Rule, opt Options) ([]Alert, error) {
 		if len(window) == 0 {
 			continue
 		}
-		alerts, err := walkSymbol(rule.Condition, sym, all, window)
+		alerts, err := walkSymbol(ctx, rule.Condition, sym, all, window, opt.Fields)
 		if err != nil {
 			return nil, err
 		}
@@ -74,16 +81,26 @@ func Run(ctx context.Context, rule Rule, opt Options) ([]Alert, error) {
 	return out, nil
 }
 
-func walkSymbol(cond engine.Condition, sym string, fullHistory, window []indicators.Candle) ([]Alert, error) {
+func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHistory, window []indicators.Candle, fields FieldData) ([]Alert, error) {
 	var out []Alert
 	matched := false
 	var prev engine.EvalContext
 	havePrev := false
+	fieldPaths := dailysvc.CollectFieldPaths(cond)
+	var fieldCtx engine.EvalContext
+	if fields != nil && len(fieldPaths) > 0 {
+		var err error
+		fieldCtx, err = dailysvc.ResolveFields(ctx, fields, sym, fieldPaths)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, bar := range window {
 		cur, err := buildContext(cond, sym, fullHistory, bar.Datetime)
 		if err != nil {
 			return nil, err
 		}
+		dailysvc.MergeEvalContext(cur, fieldCtx)
 		var prevCtx engine.EvalContext
 		if havePrev {
 			prevCtx = prev

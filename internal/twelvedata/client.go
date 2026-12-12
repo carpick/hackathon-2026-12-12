@@ -27,6 +27,8 @@ const (
 type MarketClient interface {
 	DailySeries(ctx context.Context, symbol string, outputsize int, lastClosed string) ([]indicators.Candle, error)
 	FetchJSON(ctx context.Context, endpoint string, params url.Values) ([]byte, error)
+	ResolveField(ctx context.Context, symbol, fieldRef string) (float64, bool, error)
+	FetchNews(ctx context.Context, symbol string) ([]Article, error)
 }
 
 // Clock provides time for credit windows and cache keys.
@@ -40,16 +42,18 @@ func (systemClock) Now() time.Time { return time.Now().UTC() }
 
 // Client is the production Twelve Data HTTP client.
 type Client struct {
-	apiKey      string
-	baseURL     string
-	http        *http.Client
-	credits     *creditCounter
-	sf          singleflight.Group
-	mem         sync.Map // cacheKey -> []byte
-	cacheGet    func(ctx context.Context, key string) ([]byte, bool, error)
-	cachePut    func(ctx context.Context, key string, payload []byte, fetchedAt time.Time) error
-	clk         Clock
-	creditLimit int
+	apiKey       string
+	baseURL      string
+	http         *http.Client
+	credits      *creditCounter
+	sf           singleflight.Group
+	mem          sync.Map // cacheKey -> []byte
+	cacheGet     func(ctx context.Context, key string) ([]byte, bool, error)
+	cachePut     func(ctx context.Context, key string, payload []byte, fetchedAt time.Time) error
+	clk          Clock
+	creditLimit  int
+	newsPath     string
+	newsDisabled bool
 }
 
 type Option func(*Client)
@@ -70,6 +74,10 @@ func WithCache(
 
 func WithCreditLimit(n int) Option {
 	return func(cl *Client) { cl.creditLimit = n }
+}
+
+func WithBaseURL(u string) Option {
+	return func(cl *Client) { cl.baseURL = u }
 }
 
 func NewClient(apiKey string, opts ...Option) *Client {

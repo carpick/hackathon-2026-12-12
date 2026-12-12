@@ -1,13 +1,18 @@
 package cmd
 
 import (
+	"context"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 
 	alertctrl "github.com/carpick/hackathon-2026-12-12/app/alert/controller"
 	alertrepo "github.com/carpick/hackathon-2026-12-12/app/alert/repository"
 	alertsvc "github.com/carpick/hackathon-2026-12-12/app/alert/service"
 	"github.com/carpick/hackathon-2026-12-12/app/backtest"
+	dailyrepo "github.com/carpick/hackathon-2026-12-12/app/daily/repository"
+	dailyworker "github.com/carpick/hackathon-2026-12-12/app/daily/worker"
 	rulectl "github.com/carpick/hackathon-2026-12-12/app/rule/controller"
 	rulerepo "github.com/carpick/hackathon-2026-12-12/app/rule/repository"
 	rulesvc "github.com/carpick/hackathon-2026-12-12/app/rule/service"
@@ -41,20 +46,32 @@ func init() {
 			ruleRepo := rulerepo.New(db.Writer, db.Reader)
 			alertRepo := alertrepo.New(db.Writer, db.Reader)
 			ruleSvc := rulesvc.New(ruleRepo)
+			var schedulerMarket dailyworker.Market
 			if cfg.TwelveDataAPIKey != "" {
 				cacheRepo := marketcache.New(db.Writer)
-				td := twelvedata.NewClient(cfg.TwelveDataAPIKey,
+				opts := []twelvedata.Option{
 					twelvedata.WithCreditLimit(cfg.TwelveDataCreditLimit),
 					twelvedata.WithCache(cacheRepo.Get, cacheRepo.Put),
-				)
+					twelvedata.NewsPath(cfg.TwelveDataNewsPath),
+				}
+				td := twelvedata.NewClient(cfg.TwelveDataAPIKey, opts...)
 				var market backtest.MarketData = td
 				ruleSvc.SetBacktest(market, nil)
+				schedulerMarket = td
 			}
 			deps := server.Deps{
 				Rule:  rulectl.New(ruleSvc),
 				Alert: alertctrl.New(alertsvc.New(alertRepo)),
 			}
-			return server.Run(cfg, log, deps)
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+			if schedulerMarket != nil {
+				w := dailyworker.New(log, db.Writer, dailyrepo.New(db.Writer, db.Reader), alertRepo, schedulerMarket, dailyworker.Config{
+					PollInterval: cfg.WorkerPollInterval,
+				})
+				go w.Run(ctx)
+			}
+			return server.RunWithContext(ctx, cfg, log, deps)
 		},
 	})
 }

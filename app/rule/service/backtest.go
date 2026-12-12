@@ -38,6 +38,10 @@ func (s *Service) Backtest(ctx context.Context, userID, ruleID string, days int)
 	if s.clock != nil {
 		now = s.clock().UTC()
 	}
+	var fields backtest.FieldData
+	if fd, ok := s.market.(backtest.FieldData); ok {
+		fields = fd
+	}
 	return backtest.Run(ctx, backtest.Rule{
 		Symbols:   rule.Symbols,
 		Condition: cond,
@@ -45,6 +49,7 @@ func (s *Service) Backtest(ctx context.Context, userID, ruleID string, days int)
 		Days:   days,
 		Now:    now,
 		Market: s.market,
+		Fields: fields,
 	})
 }
 

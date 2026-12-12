@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS seen_news (
     symbol TEXT NOT NULL,
     news_key TEXT NOT NULL,
     published_at TEXT NOT NULL,
+    seen_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (symbol, news_key)
 );
 

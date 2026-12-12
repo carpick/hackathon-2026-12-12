@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -12,6 +13,8 @@ type Config struct {
 	DBPath                string
 	TwelveDataAPIKey      string
 	TwelveDataCreditLimit int
+	TwelveDataNewsPath    string
+	WorkerPollInterval    time.Duration
 	EvalToken             string
 	LogLevel              string
 }
@@ -22,6 +25,8 @@ func Load() (Config, error) {
 		DBPath:                envOr("DB_PATH", "./data/alerts.db"),
 		TwelveDataAPIKey:      os.Getenv("TWELVEDATA_API_KEY"),
 		TwelveDataCreditLimit: envIntOr("TWELVEDATA_CREDIT_LIMIT", 610),
+		TwelveDataNewsPath:    envOr("TWELVEDATA_NEWS_PATH", "/news"),
+		WorkerPollInterval:    envDurationOr("WORKER_POLL_INTERVAL", 15*time.Second),
 		EvalToken:             os.Getenv("EVAL_TOKEN"),
 		LogLevel:              envOr("LOG_LEVEL", "info"),
 	}
@@ -36,6 +41,18 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+func envDurationOr(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return def
+	}
+	return d
 }
 
 func envIntOr(key string, def int) int {

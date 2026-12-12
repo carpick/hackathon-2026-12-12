@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"embed"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -11,13 +12,29 @@ import (
 var migrationFS embed.FS
 
 func Migrate(db *sql.DB) error {
-	body, err := migrationFS.ReadFile("migrations/001_init.sql")
+	entries, err := migrationFS.ReadDir("migrations")
 	if err != nil {
-		return fmt.Errorf("read migration: %w", err)
+		return fmt.Errorf("read migrations dir: %w", err)
 	}
-	for _, stmt := range splitSQL(string(body)) {
-		if _, err := db.Exec(stmt); err != nil {
-			return fmt.Errorf("exec migration: %w", err)
+	names := make([]string, 0, len(entries))
+	for _, ent := range entries {
+		if !ent.IsDir() && strings.HasSuffix(ent.Name(), ".sql") {
+			names = append(names, ent.Name())
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		body, err := migrationFS.ReadFile("migrations/" + name)
+		if err != nil {
+			return fmt.Errorf("read migration %s: %w", name, err)
+		}
+		for _, stmt := range splitSQL(string(body)) {
+			if _, err := db.Exec(stmt); err != nil {
+				if strings.Contains(err.Error(), "duplicate column name") {
+					continue
+				}
+				return fmt.Errorf("exec migration %s: %w", name, err)
+			}
 		}
 	}
 	return nil
