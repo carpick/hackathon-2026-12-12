@@ -30,11 +30,5 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
-      - name: Upload build output (for dist sync from CI)
-        uses: actions/upload-artifact@v4
-        with:
-          name: web-dist
-          path: web/dist/
-          retention-days: 1
       - name: Verify committed dist matches build
         run: git diff --exit-code -- dist
