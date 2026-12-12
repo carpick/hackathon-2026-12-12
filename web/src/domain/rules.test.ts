@@ -31,6 +31,7 @@ describe('rules domain', () => {
       }),
     ).toBe('daily')
     expect(computeRuleMode({ news: {} })).toBe('news')
+    expect(computeRuleMode({ news: { contains: 'earnings' } })).toBe('news')
     expect(
       computeRuleMode({
         all: [{ news: {} }, streamCond],

@@ -19,10 +19,16 @@ func Register(r *gin.Engine) {
 	}
 	fileServer := http.FileServer(http.FS(sub))
 
-	r.GET("/", func(c *gin.Context) {
-		c.Request.URL.Path = "/index.html"
-		fileServer.ServeHTTP(c.Writer, c.Request)
-	})
+	serveIndex := func(c *gin.Context) {
+		data, err := fs.ReadFile(sub, "index.html")
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "index missing"})
+			return
+		}
+		c.Data(http.StatusOK, "text/html; charset=utf-8", data)
+	}
+
+	r.GET("/", serveIndex)
 
 	r.NoRoute(func(c *gin.Context) {
 		if isAPIPath(c.Request.URL.Path) {
@@ -31,15 +37,15 @@ func Register(r *gin.Engine) {
 		}
 		path := strings.TrimPrefix(c.Request.URL.Path, "/")
 		if path == "" {
-			path = "index.html"
+			serveIndex(c)
+			return
 		}
 		if f, err := sub.Open(path); err == nil {
 			_ = f.Close()
 			fileServer.ServeHTTP(c.Writer, c.Request)
 			return
 		}
-		c.Request.URL.Path = "/"
-		fileServer.ServeHTTP(c.Writer, c.Request)
+		serveIndex(c)
 	})
 }
 

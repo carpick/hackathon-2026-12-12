@@ -4,6 +4,7 @@ import type {
   NewsCondition,
   Operand,
 } from './types.ts'
+
 const INDICATOR_KEYS_ALLOWED = new Set([
   'name',
   'interval',
@@ -15,9 +16,7 @@ function serializeIndicator(ind: IndicatorOperand): Record<string, unknown> {
   const out: Record<string, unknown> = {
     name: ind.name,
     interval: ind.interval,
-  }
-  if (ind.time_period !== undefined) {
-    out.time_period = ind.time_period
+    time_period: ind.time_period,
   }
   if (ind.output !== undefined) {
     out.output = ind.output

@@ -10,6 +10,7 @@ import type {
   HealthResponse,
   ListAlertsResponse,
   ListRulesResponse,
+  Rfc3339UtcTimestamp,
 } from './types.ts'
 
 export type ApiClientOptions = {
@@ -22,10 +23,22 @@ function resolveBaseUrl(baseUrl?: string): string {
 }
 
 async function handleResponse<T>(response: Response): Promise<T> {
-  if (response.ok) {
-    return (await response.json()) as T
+  if (!response.ok) {
+    throw await parseErrorResponse(response)
   }
-  throw await parseErrorResponse(response)
+  const contentType = response.headers.get('Content-Type') ?? ''
+  if (!contentType.includes('application/json')) {
+    throw new ApiError(response.status, {
+      error: `expected JSON response, got ${contentType || 'unknown content type'}`,
+    })
+  }
+  try {
+    return (await response.json()) as T
+  } catch {
+    throw new ApiError(response.status, {
+      error: 'response was not valid JSON',
+    })
+  }
 }
 
 export function createApiClient(options: ApiClientOptions = {}) {
@@ -87,12 +100,9 @@ export function createApiClient(options: ApiClientOptions = {}) {
 
     async listAlerts(
       userId: string,
-      since?: string,
+      since: Rfc3339UtcTimestamp,
     ): Promise<ListAlertsResponse> {
-      let path = `${base}/users/${encodeURIComponent(userId)}/alerts`
-      if (since !== undefined) {
-        path += `?since=${encodeURIComponent(since)}`
-      }
+      const path = `${base}/users/${encodeURIComponent(userId)}/alerts?since=${encodeURIComponent(since)}`
       const res = await fetchFn(path)
       const data = await handleResponse<{ alerts: ListAlertsResponse['alerts'] }>(
         res,

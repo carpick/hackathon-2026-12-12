@@ -31,7 +31,7 @@ go run . migrate
 - `POST /users/{user_id}/rules`, `GET`, `DELETE`
 - `GET /users/{user_id}/alerts?since=<RFC3339>`
 - `GET /users/{user_id}/rules/{rule_id}/backtest?days=30` (daily / price-only stream; full logic in later issues)
-- `POST /eval/ticks` (Bearer `EVAL_TOKEN`; tick pipeline stubbed until issue #5)
+- `POST /eval/ticks` (Bearer `EVAL_TOKEN`; synchronous all-or-nothing tick ingestion)
 
 ## Development
 
@@ -51,3 +51,11 @@ docker compose up --build
 - Deterministic `alert_id` via SHA-256 + `INSERT OR IGNORE`
 - Rule AST validation, mode classification (`daily` / `stream` / `news`)
 - Embedded UI stub at `/` with SPA fallback only for non-API paths
+
+## Stream pipeline (issue #5)
+
+- Sharded in-memory evaluation (16 shards) with copy-on-write `symbol → rules` index
+- Pure `engine.Eval(prevCtx, curCtx)` and per `(rule_id, symbol)` `matched` edge triggering
+- `POST /eval/ticks`: validates the full batch, then commits `symbol_state`, `rule_states`, and alerts in one transaction before `200`
+- Twelve Data WebSocket worker for non-`EVAL:` symbols (group-committed live writes every ~30ms)
+- Restart loads rules, `symbol_state`, and `rule_states` before serving; alert+`matched=true` commit is atomic — a crash before commit may lose one alert, not create duplicates

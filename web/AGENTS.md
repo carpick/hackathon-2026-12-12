@@ -8,7 +8,8 @@ Vite + React + TypeScript front-end embedded by `web/embed.go` (`//go:embed dist
 | --- | --- |
 | `src/api/` | OpenAPI-aligned types, `ApiError`, typed `createApiClient`, date helpers |
 | `src/domain/` | Rule mode / interval validation helpers and strict condition JSON |
-| `src/App.tsx` | Shell: health indicator, persisted `user_id`, nav placeholders |
+| `src/features/builder/` | Trader Rule Builder (presets, AST editor, JSON sync) |
+| `src/App.tsx` | Shell: health indicator, persisted `user_id`, nav |
 | `src/config.ts` | Feature flags (`VITE_ENABLE_NEWS_RULES`) |
 | `dist/` | Production build output consumed by Go embed (run `npm run build`) |
 
@@ -27,7 +28,7 @@ npm run build      # typecheck + Vite build → dist/
 Types mirror `api/openapi.yaml` and backend validation (`DisallowUnknownFields`):
 
 - Rules: `POST /users/{user_id}/rules` → `201 {"rule_id"}`, `GET` → `{"rules":[...]}`, `DELETE` → `204`.
-- Alerts: `GET /users/{user_id}/alerts?since=<RFC3339>` — `triggered_at` / `detected_at` are RFC 3339 UTC strings.
+- Alerts: `GET /users/{user_id}/alerts?since=<RFC3339>` ( **`since` is required** ) — `triggered_at` / `detected_at` are RFC 3339 UTC strings.
 - Backtest: `GET /users/{user_id}/rules/{rule_id}/backtest?days=` — `triggered_at` is `YYYY-MM-DD`.
 - Health: `GET /healthz` → `{"status":"ok"}`.
 
@@ -35,7 +36,9 @@ Use `formatRfc3339UtcTimestamp` vs `formatCalendarDate` — do not share parsers
 
 `/eval/ticks` is intentionally omitted from the client (Bearer-only server endpoint).
 
-Serialize create-rule payloads with `serializeCondition` / `strictConditionJson` so only allowed keys are sent.
+Serialize create-rule payloads with `serializeCondition` / `strictConditionJson` so only allowed keys are sent. Indicator operands require `name`, `interval`, and `time_period` (> 0 on the server).
+
+`computeRuleMode` returns `daily` | `stream` | `news`, matching `engine.ClassifyMode`.
 
 ## Feature flags
 

@@ -15,6 +15,7 @@ describe('indicatorForApi', () => {
       indicatorForApi({
         name: 'macd',
         interval: '5min',
+        time_period: 0,
       }),
     ).toThrow(/greater than 0/)
   })

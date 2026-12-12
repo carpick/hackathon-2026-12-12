@@ -93,6 +93,58 @@ func (r *Repository) Get(ctx context.Context, userID, ruleID string) (Rule, erro
 	return rule, nil
 }
 
+func (r *Repository) ListByMode(ctx context.Context, mode string) ([]Rule, error) {
+	rows, err := r.reader.QueryContext(ctx, `
+		SELECT rule_id, user_id, name, symbols_json, condition_json, mode, created_at
+		FROM rules WHERE mode = ? ORDER BY created_at ASC, rule_id ASC`, mode)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanRules(rows)
+}
+
+func (r *Repository) GetByID(ctx context.Context, ruleID string) (Rule, error) {
+	var rule Rule
+	var symbolsJSON, conditionJSON string
+	err := r.reader.QueryRowContext(ctx, `
+		SELECT rule_id, user_id, name, symbols_json, condition_json, mode, created_at
+		FROM rules WHERE rule_id = ?`, ruleID).
+		Scan(&rule.RuleID, &rule.UserID, &rule.Name, &symbolsJSON, &conditionJSON, &rule.Mode, &rule.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Rule{}, ErrNotFound
+	}
+	if err != nil {
+		return Rule{}, err
+	}
+	if err := json.Unmarshal([]byte(symbolsJSON), &rule.Symbols); err != nil {
+		return Rule{}, err
+	}
+	rule.Condition = json.RawMessage(conditionJSON)
+	return rule, nil
+}
+
+func scanRules(rows *sql.Rows) ([]Rule, error) {
+	var out []Rule
+	for rows.Next() {
+		var rule Rule
+		var symbolsJSON string
+		var conditionJSON string
+		if err := rows.Scan(&rule.RuleID, &rule.UserID, &rule.Name, &symbolsJSON, &conditionJSON, &rule.Mode, &rule.CreatedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(symbolsJSON), &rule.Symbols); err != nil {
+			return nil, err
+		}
+		rule.Condition = json.RawMessage(conditionJSON)
+		out = append(out, rule)
+	}
+	if out == nil {
+		out = []Rule{}
+	}
+	return out, rows.Err()
+}
+
 func (r *Repository) Delete(ctx context.Context, userID, ruleID string) error {
 	res, err := r.writer.ExecContext(ctx, `DELETE FROM rules WHERE rule_id = ? AND user_id = ?`, ruleID, userID)
 	if err != nil {
