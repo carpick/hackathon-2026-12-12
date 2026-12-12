@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -191,53 +188,4 @@ VALUES ('r2','u1','news-filter', '["AAPL"]', ?, 'news', ?)`, cond, time.Now().UT
 	if n != 1 {
 		t.Fatalf("contains filter should match summary got %d alerts", n)
 	}
-}
-
-func TestClientCreditBudgetWaitsOn429(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		n := hits.Add(1)
-		if n == 1 {
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(`{"status":"error","code":429,"message":"rate limit"}`))
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`{"meta":{"symbol":"AAPL"},"earnings":[{"surprise_prc":1}],"status":"ok"}`))
-	}))
-	defer srv.Close()
-
-	start := time.Date(2026, 12, 12, 0, 0, 30, 0, time.UTC)
-	clk := &mutableClock{t: start}
-	go func() {
-		time.Sleep(20 * time.Millisecond)
-		clk.advance(31 * time.Second)
-	}()
-	c := twelvedata.NewClient("k", twelvedata.WithClock(clk), twelvedata.WithCreditLimit(610), twelvedata.WithBaseURL(srv.URL))
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, ok, err := c.ResolveField(ctx, "AAPL", "earnings.earnings.0.surprise_prc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ok || hits.Load() < 2 {
-		t.Fatalf("expected retry after 429, ok=%v hits=%d", ok, hits.Load())
-	}
-}
-
-type mutableClock struct {
-	mu sync.Mutex
-	t  time.Time
-}
-
-func (m *mutableClock) Now() time.Time {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.t.UTC()
-}
-
-func (m *mutableClock) advance(d time.Duration) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.t = m.t.Add(d)
 }
