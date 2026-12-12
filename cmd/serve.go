@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"log/slog"
 	"os"
 
@@ -10,6 +11,10 @@ import (
 	rulectl "github.com/carpick/hackathon-2026-12-12/app/rule/controller"
 	rulerepo "github.com/carpick/hackathon-2026-12-12/app/rule/repository"
 	rulesvc "github.com/carpick/hackathon-2026-12-12/app/rule/service"
+	"github.com/carpick/hackathon-2026-12-12/app/stream"
+	streamctrl "github.com/carpick/hackathon-2026-12-12/app/stream/controller"
+	streamrepo "github.com/carpick/hackathon-2026-12-12/app/stream/repository"
+	"github.com/carpick/hackathon-2026-12-12/app/stream/worker"
 	"github.com/carpick/hackathon-2026-12-12/internal/config"
 	"github.com/carpick/hackathon-2026-12-12/internal/server"
 	"github.com/carpick/hackathon-2026-12-12/internal/storage"
@@ -37,9 +42,22 @@ func init() {
 
 			ruleRepo := rulerepo.New(db.Writer, db.Reader)
 			alertRepo := alertrepo.New(db.Writer, db.Reader)
+			stateRepo := streamrepo.New(db.Writer, db.Reader)
+
+			streamSvc := stream.NewService(log, stateRepo, alertRepo, ruleRepo)
+			if err := streamSvc.Bootstrap(context.Background()); err != nil {
+				return err
+			}
+			defer streamSvc.Close()
+
+			wsWorker := worker.New(log, cfg.TwelveDataAPIKey, streamSvc)
+			wsWorker.Start()
+			defer wsWorker.Stop()
+
 			deps := server.Deps{
-				Rule:  rulectl.New(rulesvc.New(ruleRepo)),
-				Alert: alertctrl.New(alertsvc.New(alertRepo)),
+				Rule:   rulectl.New(log, rulesvc.New(ruleRepo), ruleRepo, streamSvc),
+				Alert:  alertctrl.New(alertsvc.New(alertRepo)),
+				Stream: streamctrl.New(streamSvc),
 			}
 			return server.Run(cfg, log, deps)
 		},
