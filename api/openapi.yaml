@@ -1,0 +1,342 @@
+openapi: 3.1.0
+info:
+  title: Alert Engine API
+  version: "0.1.0"
+  description: Hackathon alert engine — rules, alerts, backtest, and eval ticks.
+servers:
+  - url: /
+paths:
+  /healthz:
+    get:
+      summary: Health check
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /openapi.yaml:
+    get:
+      summary: OpenAPI specification
+      responses:
+        "200":
+          description: YAML document
+  /docs:
+    get:
+      summary: API documentation page
+      responses:
+        "200":
+          description: HTML page
+  /users/{user_id}/rules:
+    parameters:
+      - $ref: "#/components/parameters/user_id"
+    get:
+      summary: List rules
+      responses:
+        "200":
+          description: Rules list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rules]
+                properties:
+                  rules:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Rule"
+    post:
+      summary: Create rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRuleRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rule_id]
+                properties:
+                  rule_id:
+                    type: string
+        "400":
+          $ref: "#/components/responses/Error"
+  /users/{user_id}/rules/{rule_id}:
+    parameters:
+      - $ref: "#/components/parameters/user_id"
+      - name: rule_id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Delete rule
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/Error"
+  /users/{user_id}/rules/{rule_id}/backtest:
+    parameters:
+      - $ref: "#/components/parameters/user_id"
+      - name: rule_id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: days
+        in: query
+        schema:
+          type: integer
+          default: 30
+    get:
+      summary: Backtest rule over recent trading days
+      responses:
+        "200":
+          description: Backtest alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alerts]
+                properties:
+                  alerts:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/BacktestAlert"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+  /users/{user_id}/alerts:
+    parameters:
+      - $ref: "#/components/parameters/user_id"
+      - name: since
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+    get:
+      summary: List alerts since timestamp
+      responses:
+        "200":
+          description: Alerts oldest-first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alerts]
+                properties:
+                  alerts:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Alert"
+        "400":
+          $ref: "#/components/responses/Error"
+  /eval/ticks:
+    post:
+      summary: Inject evaluation ticks (Bearer auth)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticks]
+              properties:
+                ticks:
+                  type: array
+                  items:
+                    type: object
+                    required: [symbol, price, timestamp]
+                    properties:
+                      symbol:
+                        type: string
+                      price:
+                        type: number
+                      timestamp:
+                        type: string
+                        format: date-time
+      responses:
+        "200":
+          description: Accepted tick count
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accepted]
+                properties:
+                  accepted:
+                    type: integer
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    user_id:
+      name: user_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+    CreateRuleRequest:
+      type: object
+      required: [name, symbols, condition]
+      properties:
+        name:
+          type: string
+        symbols:
+          type: array
+          minItems: 1
+          items:
+            type: string
+        condition:
+          $ref: "#/components/schemas/Condition"
+    Rule:
+      type: object
+      required: [rule_id, name, symbols, condition]
+      properties:
+        rule_id:
+          type: string
+        name:
+          type: string
+        symbols:
+          type: array
+          items:
+            type: string
+        condition:
+          $ref: "#/components/schemas/Condition"
+    Alert:
+      type: object
+      required: [alert_id, rule_id, symbol, triggered_at, detected_at, values]
+      properties:
+        alert_id:
+          type: string
+        rule_id:
+          type: string
+        symbol:
+          type: string
+        triggered_at:
+          type: string
+        detected_at:
+          type: string
+        values:
+          type: object
+          additionalProperties: true
+    BacktestAlert:
+      type: object
+      required: [symbol, triggered_at, values]
+      properties:
+        symbol:
+          type: string
+        triggered_at:
+          type: string
+        values:
+          type: object
+          additionalProperties: true
+    Condition:
+      description: Recursive condition — exactly one of all, any, comparison, or news
+      oneOf:
+        - type: object
+          required: [all]
+          properties:
+            all:
+              type: array
+              minItems: 1
+              items:
+                $ref: "#/components/schemas/Condition"
+        - type: object
+          required: [any]
+          properties:
+            any:
+              type: array
+              minItems: 1
+              items:
+                $ref: "#/components/schemas/Condition"
+        - type: object
+          required: [left, op, right]
+          properties:
+            left:
+              $ref: "#/components/schemas/Operand"
+            op:
+              type: string
+              enum: [gt, gte, lt, lte, crosses_above, crosses_below]
+            right:
+              $ref: "#/components/schemas/Operand"
+        - type: object
+          required: [news]
+          properties:
+            news:
+              $ref: "#/components/schemas/NewsCondition"
+    NewsCondition:
+      type: object
+      properties:
+        contains:
+          type: string
+    Operand:
+      oneOf:
+        - type: object
+          required: [value]
+          properties:
+            value:
+              type: number
+        - type: object
+          required: [price]
+          properties:
+            price:
+              type: object
+        - type: object
+          required: [indicator]
+          properties:
+            indicator:
+              type: object
+              required: [name, interval, time_period]
+              properties:
+                name:
+                  type: string
+                interval:
+                  type: string
+                  enum: [1min, 5min, 1h, 1day]
+                time_period:
+                  type: integer
+                  minimum: 1
+                output:
+                  type: string
+        - type: object
+          required: [field]
+          properties:
+            field:
+              type: string

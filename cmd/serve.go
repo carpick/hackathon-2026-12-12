@@ -1,0 +1,62 @@
+package cmd
+
+import (
+	"log/slog"
+	"os"
+
+	alertctrl "github.com/carpick/hackathon-2026-12-12/app/alert/controller"
+	alertrepo "github.com/carpick/hackathon-2026-12-12/app/alert/repository"
+	alertsvc "github.com/carpick/hackathon-2026-12-12/app/alert/service"
+	rulectl "github.com/carpick/hackathon-2026-12-12/app/rule/controller"
+	rulerepo "github.com/carpick/hackathon-2026-12-12/app/rule/repository"
+	rulesvc "github.com/carpick/hackathon-2026-12-12/app/rule/service"
+	"github.com/carpick/hackathon-2026-12-12/internal/config"
+	"github.com/carpick/hackathon-2026-12-12/internal/server"
+	"github.com/carpick/hackathon-2026-12-12/internal/storage"
+	"github.com/spf13/cobra"
+)
+
+func init() {
+	rootCmd.AddCommand(&cobra.Command{
+		Use:   "serve",
+		Short: "Start the HTTP API server",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			log := newLogger(cfg.LogLevel)
+			if err := os.MkdirAll(dirOf(cfg.DBPath), 0o755); err != nil {
+				return err
+			}
+			db, err := storage.Open(cfg.DBPath)
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+
+			ruleRepo := rulerepo.New(db.Writer, db.Reader)
+			alertRepo := alertrepo.New(db.Writer, db.Reader)
+			deps := server.Deps{
+				Rule:  rulectl.New(rulesvc.New(ruleRepo)),
+				Alert: alertctrl.New(alertsvc.New(alertRepo)),
+			}
+			return server.Run(cfg, log, deps)
+		},
+	})
+}
+
+func newLogger(level string) *slog.Logger {
+	var lvl slog.Level
+	switch level {
+	case "debug":
+		lvl = slog.LevelDebug
+	case "warn", "warning":
+		lvl = slog.LevelWarn
+	case "error":
+		lvl = slog.LevelError
+	default:
+		lvl = slog.LevelInfo
+	}
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
+}

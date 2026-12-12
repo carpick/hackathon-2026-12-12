@@ -1,0 +1,103 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/carpick/hackathon-2026-12-12/api"
+	alertctrl "github.com/carpick/hackathon-2026-12-12/app/alert/controller"
+	rulectl "github.com/carpick/hackathon-2026-12-12/app/rule/controller"
+	"github.com/carpick/hackathon-2026-12-12/internal/config"
+	"github.com/carpick/hackathon-2026-12-12/web"
+	"github.com/gin-gonic/gin"
+)
+
+type Deps struct {
+	Rule  *rulectl.Controller
+	Alert *alertctrl.Controller
+}
+
+func NewRouter(cfg config.Config, log *slog.Logger, deps Deps) *gin.Engine {
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.Use(gin.Recovery())
+	router.Use(RequestID())
+	router.Use(SlogLogger(log))
+	router.Use(CORS())
+	router.Use(BearerAuth(cfg.EvalToken))
+
+	router.GET("/healthz", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	router.GET("/openapi.yaml", func(c *gin.Context) {
+		c.Data(http.StatusOK, "application/yaml", api.OpenAPISpec)
+	})
+	router.GET("/docs", docsHandler)
+
+	users := router.Group("/users/:user_id")
+	{
+		users.POST("/rules", deps.Rule.Create)
+		users.GET("/rules", deps.Rule.List)
+		users.DELETE("/rules/:rule_id", deps.Rule.Delete)
+		users.GET("/rules/:rule_id/backtest", deps.Rule.Backtest)
+		users.GET("/alerts", deps.Alert.List)
+	}
+
+	evalGroup := router.Group("/eval")
+	registerEval(evalGroup)
+
+	web.Register(router)
+	return router
+}
+
+func Run(cfg config.Config, log *slog.Logger, deps Deps) error {
+	router := NewRouter(cfg, log, deps)
+
+	srv := &http.Server{
+		Addr:              ":" + cfg.Port,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+
+	go func() {
+		log.Info("listening", "addr", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Error("server error", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	<-ctx.Done()
+	log.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
+}
+
+func docsHandler(c *gin.Context) {
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(docsHTML))
+}
+
+const docsHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <title>Alert Engine API</title>
+  <style>body{font-family:system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;line-height:1.5}</style>
+</head>
+<body>
+  <h1>Alert Engine API</h1>
+  <p>Machine-readable spec: <a href="/openapi.yaml">/openapi.yaml</a></p>
+  <p>Health: <a href="/healthz">/healthz</a></p>
+</body>
+</html>`
