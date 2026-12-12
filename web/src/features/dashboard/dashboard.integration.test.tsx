@@ -54,6 +54,9 @@ describe('dashboard integration', () => {
           200,
         )
       }
+      if (method === 'POST' && url.endsWith('/rules')) {
+        return jsonResponse({ rule_id: 'rule-created-by-qa' }, 201)
+      }
       if (method === 'DELETE' && url.includes('/rules/')) {
         return new Response(null, { status: 204 })
       }
@@ -109,5 +112,30 @@ describe('dashboard integration', () => {
     await waitFor(() => {
       expect(screen.queryByText('Price pop')).toBeNull()
     })
+  })
+
+  it('drops the rule-created banner when the user changes', async () => {
+    render(<App />)
+    const userInput = screen.getByLabelText('User ID')
+    fireEvent.change(userInput, { target: { value: 'qa-ui-1' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /Rule Builder/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Daily Trend/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Create rule/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Rule created:/)).toBeTruthy()
+    })
+    expect(
+      fetchMock.mock.calls.some(
+        (c) =>
+          requestMethod(c[0] as RequestInfo, c[1] as RequestInit) === 'POST' &&
+          requestUrl(c[0] as RequestInfo).includes('/users/qa-ui-1/rules'),
+      ),
+    ).toBe(true)
+
+    fireEvent.change(userInput, { target: { value: 'trader-1' } })
+    expect(screen.queryByText(/Rule created:/)).toBeNull()
+    expect(screen.queryByText('rule-created-by-qa')).toBeNull()
   })
 })
