@@ -71,16 +71,7 @@ function parseIndicator(raw: unknown, path: string): IndicatorOperand {
   if (!isRecord(raw)) {
     throw new Error(`${path}: invalid indicator`)
   }
-  const allowed = new Set([
-    'name',
-    'interval',
-    'time_period',
-    'output',
-    'fast_period',
-    'slow_period',
-    'signal_period',
-    'sd',
-  ])
+  const allowed = new Set(['name', 'interval', 'time_period', 'output'])
   for (const k of Object.keys(raw)) {
     if (!allowed.has(k)) {
       throw new Error(`${path}: unknown field "${k}"`)
@@ -116,26 +107,7 @@ function parseIndicator(raw: unknown, path: string): IndicatorOperand {
     }
     ind.output = raw.output as IndicatorOperand['output']
   }
-  if (raw.fast_period !== undefined) {
-    ind.fast_period = numberField(raw.fast_period, `${path}.fast_period`)
-  }
-  if (raw.slow_period !== undefined) {
-    ind.slow_period = numberField(raw.slow_period, `${path}.slow_period`)
-  }
-  if (raw.signal_period !== undefined) {
-    ind.signal_period = numberField(raw.signal_period, `${path}.signal_period`)
-  }
-  if (raw.sd !== undefined) {
-    ind.sd = numberField(raw.sd, `${path}.sd`)
-  }
   return ind
-}
-
-function numberField(v: unknown, path: string): number {
-  if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
-    throw new Error(`${path}: must be greater than 0`)
-  }
-  return v
 }
 
 function parseNews(raw: unknown, path: string): NewsCondition {

@@ -1,9 +1,10 @@
 import type { Condition, Interval, Operand } from '../api/types.ts'
 import { serializeCondition } from '../api/serialize.ts'
+import { validateIndicatorParams } from './indicators.ts'
 
 const INTRADAY: ReadonlySet<Interval> = new Set(['1min', '5min', '1h'])
 
-export type RuleMode = 'daily' | 'stream'
+export type RuleMode = 'daily' | 'stream' | 'news'
 
 function operandInterval(operand: Operand): Interval | undefined {
   if ('indicator' in operand) {
@@ -20,16 +21,40 @@ function operandIs1Day(operand: Operand): boolean {
   return operandInterval(operand) === '1day'
 }
 
-export function computeRuleMode(condition: Condition): RuleMode {
-  if (walkCondition(condition, (c) => {
+function conditionHasNews(condition: Condition): boolean {
+  if ('news' in condition) return true
+  if ('all' in condition) {
+    return condition.all.some(conditionHasNews)
+  }
+  if ('any' in condition) {
+    return condition.any.some(conditionHasNews)
+  }
+  return false
+}
+
+function conditionHasDailyOperand(condition: Condition): boolean {
+  return walkCondition(condition, (c) => {
     if (!('left' in c)) return false
-    return (
-      operandIs1Day(c.left) ||
-      operandIs1Day(c.right) ||
-      operandIsField(c.left) ||
-      operandIsField(c.right)
-    )
-  })) {
+    return operandIs1Day(c.left) || operandIs1Day(c.right)
+  })
+}
+
+function conditionHasFieldOperand(condition: Condition): boolean {
+  return walkCondition(condition, (c) => {
+    if (!('left' in c)) return false
+    return operandIsField(c.left) || operandIsField(c.right)
+  })
+}
+
+/** Mirrors backend `ClassifyMode` (daily / stream / news). */
+export function computeRuleMode(condition: Condition): RuleMode {
+  const hasNews = conditionHasNews(condition)
+  const hasDaily = conditionHasDailyOperand(condition)
+  const hasField = conditionHasFieldOperand(condition)
+  if (hasNews && !hasDaily && !hasField) {
+    return 'news'
+  }
+  if (hasDaily || hasField) {
     return 'daily'
   }
   return 'stream'
@@ -56,6 +81,19 @@ export function hasMixedIntervals(condition: Condition): boolean {
     if (iv !== undefined && INTRADAY.has(iv)) sawIntra = true
   })
   return saw1Day && sawIntra
+}
+
+export function findInvalidIndicator(
+  condition: Condition,
+): string | null {
+  let message: string | null = null
+  walkOperands(condition, (op) => {
+    if (message !== null) return
+    if ('indicator' in op) {
+      message = validateIndicatorParams(op.indicator)
+    }
+  })
+  return message
 }
 
 function walkCondition(

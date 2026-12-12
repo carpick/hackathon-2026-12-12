@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { IndicatorOperand, Interval, Operand } from '../../api/types.ts'
 import {
   DAILY_INDICATOR_SUGGESTIONS,
@@ -6,6 +7,7 @@ import {
   STREAM_INDICATORS,
 } from './constants.ts'
 import {
+  defaultIndicatorForName,
   defaultIndicatorOperand,
   indicatorOptionsForInterval,
   isStreamInterval,
@@ -18,6 +20,8 @@ export function OperandEditor(props: {
   onChange: (next: Operand) => void
 }) {
   const kind = operandKind(props.operand)
+  const fieldListId = useId()
+  const dailyListId = useId()
 
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-md border border-zinc-800 bg-zinc-950/80 p-2">
@@ -43,12 +47,14 @@ export function OperandEditor(props: {
       )}
       {kind === 'field' && 'field' in props.operand && (
         <FieldInput
+          listId={fieldListId}
           value={props.operand.field}
           onChange={(field) => props.onChange({ field })}
         />
       )}
       {kind === 'indicator' && 'indicator' in props.operand && (
         <IndicatorInput
+          dailyListId={dailyListId}
           indicator={props.operand.indicator}
           onChange={(indicator) => props.onChange({ indicator })}
         />
@@ -89,18 +95,22 @@ function ValueInput(props: { value: number; onChange: (v: number) => void }) {
   )
 }
 
-function FieldInput(props: { value: string; onChange: (v: string) => void }) {
+function FieldInput(props: {
+  listId: string
+  value: string
+  onChange: (v: string) => void
+}) {
   return (
     <div className="flex flex-col gap-1">
       <input
-        list="field-suggestions"
+        list={props.listId}
         className="w-full rounded border border-zinc-700 bg-zinc-900 px-2 py-1 font-mono text-xs text-zinc-100"
         value={props.value}
         onChange={(e) => props.onChange(e.target.value)}
         spellCheck={false}
         aria-label="Fundamental field path"
       />
-      <datalist id="field-suggestions">
+      <datalist id={props.listId}>
         {FIELD_SUGGESTIONS.map((f) => (
           <option key={f} value={f} />
         ))}
@@ -110,6 +120,7 @@ function FieldInput(props: { value: string; onChange: (v: string) => void }) {
 }
 
 function IndicatorInput(props: {
+  dailyListId: string
   indicator: IndicatorOperand
   onChange: (ind: IndicatorOperand) => void
 }) {
@@ -132,7 +143,8 @@ function IndicatorInput(props: {
             const interval = e.target.value as Interval
             const options = indicatorOptionsForInterval(interval)
             const name = options.includes(ind.name) ? ind.name : options[0]
-            setInd({ interval, name: name ?? 'rsi' })
+            const nextName = name ?? 'rsi'
+            props.onChange(defaultIndicatorForName(nextName, interval))
           }}
         >
           {INTERVALS.map((iv) => (
@@ -149,7 +161,11 @@ function IndicatorInput(props: {
           <select
             className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
             value={ind.name}
-            onChange={(e) => setInd({ name: e.target.value })}
+            onChange={(e) =>
+              props.onChange(
+                defaultIndicatorForName(e.target.value, ind.interval),
+              )
+            }
           >
             {STREAM_INDICATORS.map((n) => (
               <option key={n} value={n}>
@@ -160,13 +176,13 @@ function IndicatorInput(props: {
         ) : (
           <>
             <input
-              list="daily-indicators"
+              list={props.dailyListId}
               className="rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-100"
               value={ind.name}
               onChange={(e) => setInd({ name: e.target.value })}
               spellCheck={false}
             />
-            <datalist id="daily-indicators">
+            <datalist id={props.dailyListId}>
               {DAILY_INDICATOR_SUGGESTIONS.map((n) => (
                 <option key={n} value={n} />
               ))}
@@ -175,44 +191,11 @@ function IndicatorInput(props: {
         )}
       </label>
 
-      {ind.name === 'macd' ? (
-        <div className="grid grid-cols-3 gap-2">
-          <NumField
-            label="Fast"
-            value={ind.fast_period ?? 12}
-            onChange={(fast_period) => setInd({ fast_period })}
-          />
-          <NumField
-            label="Slow"
-            value={ind.slow_period ?? 26}
-            onChange={(slow_period) => setInd({ slow_period })}
-          />
-          <NumField
-            label="Signal"
-            value={ind.signal_period ?? 9}
-            onChange={(signal_period) => setInd({ signal_period })}
-          />
-        </div>
-      ) : ind.name === 'bbands' ? (
-        <div className="grid grid-cols-2 gap-2">
-          <NumField
-            label="Period"
-            value={ind.time_period ?? 20}
-            onChange={(time_period) => setInd({ time_period })}
-          />
-          <NumField
-            label="SD"
-            value={ind.sd ?? 2}
-            onChange={(sd) => setInd({ sd })}
-          />
-        </div>
-      ) : (
-        <NumField
-          label="Period"
-          value={ind.time_period ?? 14}
-          onChange={(time_period) => setInd({ time_period })}
-        />
-      )}
+      <NumField
+        label="time_period"
+        value={ind.time_period ?? 14}
+        onChange={(time_period) => setInd({ time_period })}
+      />
 
       {(ind.name === 'macd' || ind.name === 'bbands') && (
         <label className="flex flex-col gap-1 text-zinc-400">
@@ -222,7 +205,9 @@ function IndicatorInput(props: {
             value={ind.output ?? ''}
             onChange={(e) => {
               const v = e.target.value
-              setInd({ output: v === '' ? undefined : (v as IndicatorOperand['output']) })
+              setInd({
+                output: v === '' ? undefined : (v as IndicatorOperand['output']),
+              })
             }}
           >
             <option value="">default</option>
