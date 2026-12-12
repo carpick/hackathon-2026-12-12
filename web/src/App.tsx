@@ -2,6 +2,7 @@ import { Activity, Bell, LayoutDashboard, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api } from './api/client.ts'
 import { USER_ID_STORAGE_KEY } from './config.ts'
+import { RuleBuilder } from './features/builder/RuleBuilder.tsx'
 
 type HealthState = 'loading' | 'ok' | 'error'
 
@@ -9,9 +10,9 @@ type Tab = 'dashboard' | 'rules'
 
 function loadUserId(): string {
   try {
-    return localStorage.getItem(USER_ID_STORAGE_KEY) ?? 'demo-user'
+    return localStorage.getItem(USER_ID_STORAGE_KEY) ?? 'trader-1'
   } catch {
-    return 'demo-user'
+    return 'trader-1'
   }
 }
 
@@ -116,12 +117,7 @@ export default function App() {
             userHint={userId}
           />
         ) : (
-          <Placeholder
-            icon={<Wrench className="h-10 w-10 text-zinc-600" />}
-            title="Rule Builder"
-            description="Visual rule composer for conditions, symbols, and modes ships in issue #3. Typed client helpers in src/api and src/domain are ready."
-            userHint={userId}
-          />
+          <RuleBuilder userId={userId} />
         )}
       </main>
 
