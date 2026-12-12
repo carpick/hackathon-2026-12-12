@@ -7,7 +7,6 @@ Companion to [`test-plan.md`](test-plan.md). Copy-paste **curl** and JSON for ed
 ```bash
 export URL='https://your-engine.example.com'   # no trailing slash required
 export USER='qa-manual-1'
-export EVAL_TOKEN='same-value-as-server-EVAL_TOKEN'
 ```
 
 Create rule template:
@@ -24,7 +23,6 @@ Post eval ticks:
 ```bash
 post_ticks() {
   curl -sS -w '\nHTTP %{http_code}\n' -X POST "$URL/eval/ticks" \
-    -H "Authorization: Bearer $EVAL_TOKEN" \
     -H 'Content-Type: application/json' -d "$1"
 }
 ```
@@ -168,38 +166,20 @@ post_ticks '{"ticks":[],"extra":1}'
 
 ---
 
-## 2. `POST /eval/ticks` — auth, all-or-nothing, state transitions
+## 2. `POST /eval/ticks` — public access, all-or-nothing, state transitions
 
 Use dedicated user `USER=eval-ticks-qa`. Create rules via normal API on `EVAL:*` symbols.
 
-### 2.1 Missing Bearer → `401`
+### 2.1 Public access without `Authorization` → `200`
 
 ```bash
 curl -sS -w '\nHTTP %{http_code}\n' -X POST "$URL/eval/ticks" \
   -H 'Content-Type: application/json' -d '{"ticks":[]}'
-```
-
-**Expect:** `401` `{"error":"unauthorized"}`.
-
-### 2.2 Bad Bearer → `401`
-
-```bash
-curl -sS -w '\nHTTP %{http_code}\n' -X POST "$URL/eval/ticks" \
-  -H 'Authorization: Bearer wrong-token' \
-  -H 'Content-Type: application/json' -d '{"ticks":[]}'
-```
-
-**Expect:** `401`.
-
-### 2.3 Authorized empty batch → `200`
-
-```bash
-post_ticks '{"ticks":[]}'
 ```
 
 **Expect:** `200` `{"accepted":0}`.
 
-### 2.4 Out-of-order mid-batch — all-or-nothing
+### 2.2 Out-of-order mid-batch — all-or-nothing
 
 **Setup:** Rule `EVAL:ORD` — `price gt 0`. Send one good tick, note alert count, then poisoned batch.
 
@@ -217,7 +197,7 @@ AFTER=$(alerts_since "2026-12-12T14:00:00Z")
 
 **Expect:** Second request `400` with `ticks[1]:` or similar timestamp before previous; `BEFORE` equals `AFTER` (no extra alerts / no partial candle state).
 
-### 2.5 Edge-trigger dedup: `false → true → true` (no duplicate)
+### 2.3 Edge-trigger dedup: `false → true → true` (no duplicate)
 
 **Rule:** always true after first tick — `price gt -1` on `EVAL:DEDUP`.
 
@@ -234,7 +214,7 @@ alerts_since "2026-12-12T15:00:00Z" | python3 -c "import sys,json; a=json.load(s
 
 **Expect:** Exactly **1** alert for this `rule_id`; further ticks while true do not add alerts.
 
-### 2.6 Re-arm: `true → false → true`
+### 2.4 Re-arm: `true → false → true`
 
 **Rule:** `crosses_above` `1.085` on `EVAL:REARM`.
 
@@ -251,9 +231,9 @@ post_ticks '{"ticks":[
 
 **Expect:** **2** alerts with different `triggered_at`; not 3 or 4.
 
-### 2.7 `crosses_above` — no fire on first tick
+### 2.5 `crosses_above` — no fire on first tick
 
-**Rule:** same as 2.6, only first tick below threshold.
+**Rule:** same as 2.4, only first tick below threshold.
 
 ```bash
 export USER='eval-cross-qa'
@@ -263,7 +243,7 @@ post_ticks '{"ticks":[{"symbol":"EVAL:CROSS","price":1.090,"timestamp":"2026-12-
 
 **Expect:** **0** alerts (no prior sample to cross from).
 
-### 2.8 `crosses_below` — symmetric
+### 2.6 `crosses_below` — symmetric
 
 ```bash
 create_rule '{"name":"cross-below","symbols":["EVAL:CB"],"condition":{"left":{"price":{}},"op":"crosses_below","right":{"value":1.085}}}'
@@ -275,7 +255,7 @@ post_ticks '{"ticks":[
 
 **Expect:** **1** alert on second tick only.
 
-### 2.9 `triggered_at` ≤ `detected_at`
+### 2.7 `triggered_at` ≤ `detected_at`
 
 After any firing batch, parse alerts and assert for each: `triggered_at` and `detected_at` RFC 3339 UTC; `triggered_at` ≤ `detected_at`.
 
@@ -346,7 +326,7 @@ Optional manual `EVAL:` state:
 
 ```bash
 kill -9 <engine-pid>
-# Restart with same DB_PATH, TWELVEDATA_API_KEY, EVAL_TOKEN, etc.
+# Restart with same DB_PATH, TWELVEDATA_API_KEY, etc.
 curl -sS "$URL/healthz"
 ```
 
@@ -518,4 +498,4 @@ Test at **`1440×900`**, **`768×1024`**, **`390×844`** (DevTools device mode).
 
 ---
 
-*Aligned with `api/openapi.yaml`, `app/engine/validate.go`, and `evals/run_evals.py` (no `--token`; eval ticks via `EVAL_TOKEN` + Bearer only).*
+*Aligned with `api/openapi.yaml`, `app/engine/validate.go`, and `evals/run_evals.py` (`POST /eval/ticks` is public; no `--token`).*
