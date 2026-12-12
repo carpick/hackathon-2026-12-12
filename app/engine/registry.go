@@ -134,7 +134,13 @@ func resolveSide(c *compiledOperand, raw json.RawMessage, prev, cur EvalContext)
 	}
 	prevV, ok := c.resolve(prev)
 	if !ok {
-		return 0, 0, false
+		// Level comparisons only use cur values, but resolve still requires prev+cur.
+		// After the first closed candle an indicator becomes defined in cur while
+		// prev has no key yet (stream bar-close semantics); treat as unchanged.
+		if c.kind == "value" {
+			return 0, 0, false
+		}
+		prevV = curV
 	}
 	return prevV, curV, true
 }
@@ -157,7 +163,11 @@ func resolveOperandPair(raw json.RawMessage, prev, cur EvalContext) (float64, fl
 	}
 	prevV, pok := resolver(op, prev)
 	if !pok {
-		return 0, 0, false
+		kind, _, _ := operandKind(raw)
+		if kind == "value" {
+			return 0, 0, false
+		}
+		prevV = curV
 	}
 	return prevV, curV, true
 }
