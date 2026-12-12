@@ -1,0 +1,109 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+)
+
+var ErrNotFound = errors.New("rule not found")
+
+type Rule struct {
+	RuleID    string
+	UserID    string
+	Name      string
+	Symbols   []string
+	Condition json.RawMessage
+	Mode      string
+	CreatedAt string
+}
+
+type Repository struct {
+	writer *sql.DB
+	reader *sql.DB
+}
+
+func New(writer, reader *sql.DB) *Repository {
+	return &Repository{writer: writer, reader: reader}
+}
+
+func (r *Repository) Create(ctx context.Context, rule Rule) error {
+	symbolsJSON, err := json.Marshal(rule.Symbols)
+	if err != nil {
+		return err
+	}
+	_, err = r.writer.ExecContext(ctx, `
+		INSERT INTO rules (rule_id, user_id, name, symbols_json, condition_json, mode, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		rule.RuleID, rule.UserID, rule.Name, string(symbolsJSON), string(rule.Condition), rule.Mode, rule.CreatedAt,
+	)
+	return err
+}
+
+func (r *Repository) ListByUser(ctx context.Context, userID string) ([]Rule, error) {
+	rows, err := r.reader.QueryContext(ctx, `
+		SELECT rule_id, user_id, name, symbols_json, condition_json, mode, created_at
+		FROM rules WHERE user_id = ? ORDER BY created_at ASC, rule_id ASC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []Rule
+	for rows.Next() {
+		var rule Rule
+		var symbolsJSON string
+		var conditionJSON string
+		if err := rows.Scan(&rule.RuleID, &rule.UserID, &rule.Name, &symbolsJSON, &conditionJSON, &rule.Mode, &rule.CreatedAt); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(symbolsJSON), &rule.Symbols); err != nil {
+			return nil, err
+		}
+		rule.Condition = json.RawMessage(conditionJSON)
+		out = append(out, rule)
+	}
+	if out == nil {
+		out = []Rule{}
+	}
+	return out, rows.Err()
+}
+
+func (r *Repository) Get(ctx context.Context, userID, ruleID string) (Rule, error) {
+	var rule Rule
+	var symbolsJSON, conditionJSON string
+	err := r.reader.QueryRowContext(ctx, `
+		SELECT rule_id, user_id, name, symbols_json, condition_json, mode, created_at
+		FROM rules WHERE rule_id = ?`, ruleID).
+		Scan(&rule.RuleID, &rule.UserID, &rule.Name, &symbolsJSON, &conditionJSON, &rule.Mode, &rule.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Rule{}, ErrNotFound
+	}
+	if err != nil {
+		return Rule{}, err
+	}
+	if rule.UserID != userID {
+		return Rule{}, ErrNotFound
+	}
+	if err := json.Unmarshal([]byte(symbolsJSON), &rule.Symbols); err != nil {
+		return Rule{}, err
+	}
+	rule.Condition = json.RawMessage(conditionJSON)
+	return rule, nil
+}
+
+func (r *Repository) Delete(ctx context.Context, userID, ruleID string) error {
+	res, err := r.writer.ExecContext(ctx, `DELETE FROM rules WHERE rule_id = ? AND user_id = ?`, ruleID, userID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
