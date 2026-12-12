@@ -37,6 +37,7 @@ type Worker struct {
 	wantSubs   map[string]struct{}
 	debounce   *time.Timer
 	activeSubs map[string]struct{}
+	subTrigger chan struct{}
 }
 
 func New(log *slog.Logger, apiKey string, svc *stream.Service) *Worker {
@@ -50,6 +51,7 @@ func New(log *slog.Logger, apiKey string, svc *stream.Service) *Worker {
 		cancel:      cancel,
 		wantSubs:    make(map[string]struct{}),
 		activeSubs:  make(map[string]struct{}),
+		subTrigger:  make(chan struct{}, 1),
 	}
 	svc.OnIndexChange(w.setWantSymbols)
 	return w
@@ -85,7 +87,10 @@ func (w *Worker) setWantSymbols(symbols map[string]struct{}) {
 		w.debounce.Stop()
 	}
 	w.debounce = time.AfterFunc(debounceDuration, func() {
-		// debounce noop; connection loop reads wantSubs on each iteration
+		select {
+		case w.subTrigger <- struct{}{}:
+		default:
+		}
 	})
 	w.mu.Unlock()
 }
@@ -99,7 +104,7 @@ func (w *Worker) run() {
 			return
 		default:
 		}
-		err := w.session()
+		err := w.session(&backoff)
 		if w.ctx.Err() != nil {
 			return
 		}
@@ -117,7 +122,7 @@ func (w *Worker) run() {
 	}
 }
 
-func (w *Worker) session() error {
+func (w *Worker) session(backoff *time.Duration) error {
 	u := fmt.Sprintf(wsURLFmt, url.QueryEscape(w.apiKey))
 	conn, err := w.dialContext(w.ctx, u)
 	if err != nil {
@@ -132,40 +137,55 @@ func (w *Worker) session() error {
 	if err := w.applySubscriptions(conn); err != nil {
 		return err
 	}
+	*backoff = time.Second
 
 	hbCtx, hbCancel := context.WithCancel(w.ctx)
 	defer hbCancel()
 	go w.heartbeat(hbCtx, conn)
 
+	readErr := make(chan error, 1)
+	go func() {
+		for {
+			_, data, err := conn.Read(w.ctx)
+			if err != nil {
+				readErr <- err
+				return
+			}
+			var msg map[string]any
+			if err := json.Unmarshal(data, &msg); err != nil {
+				continue
+			}
+			event, _ := msg["event"].(string)
+			if event != "price" {
+				continue
+			}
+			symbol, _ := msg["symbol"].(string)
+			price, ok := floatField(msg["price"])
+			if symbol == "" || !ok {
+				continue
+			}
+			if strings.HasPrefix(symbol, "EVAL:") {
+				continue
+			}
+			ts, err := parseWSTimestamp(msg["timestamp"])
+			if err != nil {
+				continue
+			}
+			w.stream.ProcessLiveTick(stream.Tick{Symbol: symbol, Price: price, Timestamp: ts})
+		}
+	}()
+
 	for {
-		_, data, err := conn.Read(w.ctx)
-		if err != nil {
+		select {
+		case <-w.ctx.Done():
+			return w.ctx.Err()
+		case <-w.subTrigger:
+			if err := w.applySubscriptions(conn); err != nil {
+				return err
+			}
+		case err := <-readErr:
 			return err
 		}
-		if err := w.applySubscriptions(conn); err != nil {
-			return err
-		}
-		var msg map[string]any
-		if err := json.Unmarshal(data, &msg); err != nil {
-			continue
-		}
-		event, _ := msg["event"].(string)
-		if event != "price" {
-			continue
-		}
-		symbol, _ := msg["symbol"].(string)
-		price, ok := floatField(msg["price"])
-		if symbol == "" || !ok {
-			continue
-		}
-		if strings.HasPrefix(symbol, "EVAL:") {
-			continue
-		}
-		ts, err := parseWSTimestamp(msg["timestamp"])
-		if err != nil {
-			continue
-		}
-		w.stream.ProcessLiveTick(stream.Tick{Symbol: symbol, Price: price, Timestamp: ts})
 	}
 }
 
@@ -252,22 +272,4 @@ func floatField(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func parseWSTimestamp(v any) (time.Time, error) {
-	switch t := v.(type) {
-	case float64:
-		return time.Unix(int64(t), 0).UTC(), nil
-	case json.Number:
-		i, err := t.Int64()
-		if err != nil {
-			return time.Time{}, err
-		}
-		return time.Unix(i, 0).UTC(), nil
-	case string:
-		if sec, err := time.Parse(time.RFC3339, t); err == nil {
-			return sec.UTC(), nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("unsupported timestamp")
 }

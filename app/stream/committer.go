@@ -13,7 +13,7 @@ import (
 )
 
 type committer struct {
-	repo      *streamrepo.Repository
+	repo      stateStore
 	alertRepo *alertrepo.Repository
 	log       *slog.Logger
 
@@ -36,7 +36,7 @@ type rulePersistKey struct {
 	symbol string
 }
 
-func newCommitter(repo *streamrepo.Repository, alert *alertrepo.Repository, log *slog.Logger) *committer {
+func newCommitter(repo stateStore, alert *alertrepo.Repository, log *slog.Logger) *committer {
 	c := &committer{
 		repo:      repo,
 		alertRepo: alert,
@@ -121,7 +121,20 @@ func (c *committer) flush(ctx context.Context) {
 		}
 		return nil
 	}); err != nil {
-		c.log.Error("group commit failed", "err", err)
+		c.log.Error("group commit failed, re-queuing batch", "err", err, "symbols", len(batch.Symbols), "alerts", len(alerts))
+		c.mu.Lock()
+		for _, sym := range batch.Symbols {
+			c.pending.symbols[sym.Symbol] = sym
+		}
+		for _, rs := range batch.RuleState {
+			c.pending.rules[rulePersistKey{rs.RuleID, rs.Symbol}] = rs
+		}
+		c.pending.alerts = append(c.pending.alerts, alerts...)
+		c.mu.Unlock()
+		select {
+		case c.notify <- struct{}{}:
+		default:
+		}
 	}
 }
 

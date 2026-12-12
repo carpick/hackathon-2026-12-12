@@ -425,49 +425,42 @@ func (se *SymbolEngine) CurValues() map[string]float64 {
 	return out
 }
 
-// ReplayFromCandles rebuilds prev/cur indicator maps from close rings only.
-func ReplayFromCandles(specs []Spec, intervals map[string]*IntervalCandles) (prev, cur map[string]float64) {
+// SimulateLiveBarCloses rebuilds indPrev/indCur using the same bar-close semantics as the live shard.
+func SimulateLiveBarCloses(specs []Spec, intervals map[string]*IntervalCandles) (prev, cur map[string]float64) {
+	se := NewSymbolEngine(specs)
 	prev = make(map[string]float64)
 	cur = make(map[string]float64)
+	type closeEvt struct {
+		iv    string
+		close float64
+	}
+	var events []closeEvt
 	for _, iv := range StreamIntervals {
 		c := intervals[iv]
-		if c == nil || c.Closes.Len() == 0 {
+		if c == nil {
 			continue
 		}
-		closes := c.Closes.Closes()
-		ivSpecs := filterSpecs(specs, iv)
-		if len(ivSpecs) == 0 {
-			continue
+		for _, cl := range c.Closes.Closes() {
+			events = append(events, closeEvt{iv: iv, close: cl})
 		}
-		se := NewSymbolEngine(ivSpecs)
-		var last map[string]float64
-		for _, cl := range closes {
-			if last != nil {
-				prev = mergeMaps(prev, last)
-			}
-			last = se.OnClose(iv, cl)
+	}
+	for _, ev := range events {
+		prev = cloneIndMap(cur)
+		merged := se.OnClose(ev.iv, ev.close)
+		for k, v := range merged {
+			cur[k] = v
 		}
-		cur = mergeMaps(cur, last)
 	}
 	return prev, cur
 }
 
-func filterSpecs(specs []Spec, interval string) []Spec {
-	var out []Spec
-	for _, s := range specs {
-		if s.Interval == interval {
-			out = append(out, s)
-		}
+func cloneIndMap(m map[string]float64) map[string]float64 {
+	if len(m) == 0 {
+		return make(map[string]float64)
+	}
+	out := make(map[string]float64, len(m))
+	for k, v := range m {
+		out[k] = v
 	}
 	return out
-}
-
-func mergeMaps(dst, src map[string]float64) map[string]float64 {
-	if dst == nil {
-		dst = make(map[string]float64, len(src))
-	}
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
 }

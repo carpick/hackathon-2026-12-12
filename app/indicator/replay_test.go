@@ -23,15 +23,11 @@ func TestReplayMatchesIncremental(t *testing.T) {
 	}
 	inc := se.CurValues()
 
-	intervals := map[string]*indicator.IntervalCandles{
-		"1min": {Interval: "1min"},
-	}
-	for _, c := range closes {
-		intervals["1min"].Closes.Append(c)
-	}
-	_, cur := indicator.ReplayFromCandles(specs, intervals)
+	se2 := indicator.NewSymbolEngine(specs)
+	se2.Replay("1min", closes)
+	replayed := se2.CurValues()
 	for k, v := range inc {
-		if cv, ok := cur[k]; !ok || !tol(v, cv, 1e-9) {
+		if cv, ok := replayed[k]; !ok || !tol(v, cv, 1e-9) {
 			t.Fatalf("key %s incremental %v replay %v", k, v, cv)
 		}
 	}

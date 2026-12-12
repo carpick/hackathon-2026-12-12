@@ -108,6 +108,96 @@ func TestWorkerSubscribeHeartbeatReconnect(t *testing.T) {
 	w.Stop()
 }
 
+func TestWorkerSubscribeOnQuietConnection(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dbPath := filepath.Join(t.TempDir(), "quiet.db")
+	db, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	svc := stream.NewService(log, streamrepo.New(db.Writer, db.Reader), alertrepo.New(db.Writer, db.Reader), rulerepo.New(db.Writer, db.Reader))
+	if err := svc.Bootstrap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	var mu sync.Mutex
+	saw := make(map[string]struct{})
+	ready := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		close(ready)
+		go func() {
+			ctx := context.Background()
+			for {
+				_, data, err := conn.Read(ctx)
+				if err != nil {
+					return
+				}
+				var msg map[string]any
+				if json.Unmarshal(data, &msg) != nil {
+					continue
+				}
+				if msg["action"] != "subscribe" {
+					continue
+				}
+				params, _ := msg["params"].(map[string]any)
+				syms, _ := params["symbols"].(string)
+				mu.Lock()
+				for _, s := range strings.Split(syms, ",") {
+					if s != "" {
+						saw[s] = struct{}{}
+					}
+				}
+				mu.Unlock()
+			}
+		}()
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	w := worker.New(log, "test-key", svc)
+	w.SetDial(func(ctx context.Context, _ string) (*websocket.Conn, error) {
+		c, _, err := websocket.Dial(ctx, wsURL, nil)
+		return c, err
+	})
+	w.Start()
+	defer w.Stop()
+
+	select {
+	case <-ready:
+	case <-time.After(3 * time.Second):
+		t.Fatal("server not ready")
+	}
+
+	if err := svc.OnRuleCreated(context.Background(), rulerepo.Rule{
+		RuleID: "r1", UserID: "u", Mode: "stream", Symbols: []string{"EUR/USD"},
+		Condition: json.RawMessage(`{"left":{"price":{}},"op":"gt","right":{"value":0}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.After(500 * time.Millisecond)
+	for {
+		mu.Lock()
+		_, ok := saw["EUR/USD"]
+		mu.Unlock()
+		if ok {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatal("subscribe not sent on quiet connection within debounce window")
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 func handleMockWS(t *testing.T, conn *websocket.Conn, active map[string]struct{}, mu *sync.Mutex, disconnect chan struct{}, session int) {
 	t.Helper()
 	defer conn.Close(websocket.StatusNormalClosure, "")

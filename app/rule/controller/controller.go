@@ -2,6 +2,7 @@ package controller
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
@@ -12,13 +13,14 @@ import (
 )
 
 type Controller struct {
+	log    *slog.Logger
 	svc    *service.Service
 	stream *stream.Service
 	repo   *repository.Repository
 }
 
-func New(svc *service.Service, repo *repository.Repository, streamSvc *stream.Service) *Controller {
-	return &Controller{svc: svc, repo: repo, stream: streamSvc}
+func New(log *slog.Logger, svc *service.Service, repo *repository.Repository, streamSvc *stream.Service) *Controller {
+	return &Controller{log: log, svc: svc, repo: repo, stream: streamSvc}
 }
 
 func (c *Controller) Create(ctx *gin.Context) {
@@ -34,8 +36,16 @@ func (c *Controller) Create(ctx *gin.Context) {
 		return
 	}
 	if c.stream != nil && c.repo != nil {
-		if rule, err := c.repo.GetByID(ctx.Request.Context(), ruleID); err == nil {
-			_ = c.stream.OnRuleCreated(ctx.Request.Context(), rule)
+		rule, err := c.repo.GetByID(ctx.Request.Context(), ruleID)
+		if err != nil {
+			c.log.Error("stream index: load created rule", "err", err, "rule_id", ruleID)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
+		if err := c.stream.OnRuleCreated(ctx.Request.Context(), rule); err != nil {
+			c.log.Error("stream index: on create", "err", err, "rule_id", ruleID)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
 		}
 	}
 	ctx.JSON(http.StatusCreated, gin.H{"rule_id": ruleID})
@@ -63,7 +73,11 @@ func (c *Controller) Delete(ctx *gin.Context) {
 		return
 	}
 	if c.stream != nil {
-		_ = c.stream.OnRuleDeleted(ctx.Request.Context(), ruleID)
+		if err := c.stream.OnRuleDeleted(ctx.Request.Context(), ruleID); err != nil {
+			c.log.Error("stream index: on delete", "err", err, "rule_id", ruleID)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
 	}
 	ctx.Status(http.StatusNoContent)
 }

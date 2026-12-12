@@ -25,9 +25,9 @@ type ticksRequest struct {
 }
 
 type tickJSON struct {
-	Symbol    string  `json:"symbol"`
-	Price     float64 `json:"price"`
-	Timestamp string  `json:"timestamp"`
+	Symbol    string   `json:"symbol"`
+	Price     *float64 `json:"price"`
+	Timestamp string   `json:"timestamp"`
 }
 
 func (c *Controller) PostTicks(ctx *gin.Context) {
@@ -50,7 +50,11 @@ func (c *Controller) PostTicks(ctx *gin.Context) {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": fmtIndex(i, "symbol must not be empty")})
 			return
 		}
-		if !isFinite(t.Price) {
+		if t.Price == nil {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": fmtIndex(i, "price is required")})
+			return
+		}
+		if !isFinite(*t.Price) {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": fmtIndex(i, "price must be finite")})
 			return
 		}
@@ -59,12 +63,16 @@ func (c *Controller) PostTicks(ctx *gin.Context) {
 			ctx.JSON(http.StatusBadRequest, gin.H{"error": fmtIndex(i, "invalid timestamp")})
 			return
 		}
-		ticks = append(ticks, stream.Tick{Symbol: t.Symbol, Price: t.Price, Timestamp: ts})
+		ticks = append(ticks, stream.Tick{Symbol: t.Symbol, Price: *t.Price, Timestamp: ts})
 	}
 
 	n, err := c.svc.ProcessEvalBatch(ctx.Request.Context(), ticks)
 	if err != nil {
-		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		if stream.IsValidation(err) {
+			ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
 	}
 	ctx.JSON(http.StatusOK, gin.H{"accepted": n})

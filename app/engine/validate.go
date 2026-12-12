@@ -232,6 +232,9 @@ func validateIndicator(path string, raw json.RawMessage) error {
 		if ind.TimePeriod > 0 {
 			return fmt.Errorf("%s.time_period: must not be set for macd, use fast_period, slow_period, signal_period", path)
 		}
+		if ind.FastPeriod < 0 || ind.SlowPeriod < 0 || ind.SignalPeriod < 0 {
+			return fmt.Errorf("%s: macd periods must not be negative", path)
+		}
 		f, s, sig := MACDPeriods(ind)
 		if f <= 0 || s <= 0 || sig <= 0 {
 			return fmt.Errorf("%s: macd periods must be greater than 0", path)

@@ -139,18 +139,28 @@ func TestCandleCloseOnBucket(t *testing.T) {
 	ts1 := mustParse("2026-12-12T10:00:30.000Z")
 	ts2 := mustParse("2026-12-12T10:01:00.000Z")
 	c.OnTick(1, ts0)
-	_, closed := c.OnTick(2, ts1)
+	_, closed, _ := c.OnTick(2, ts1)
 	if closed {
 		t.Fatal("same bucket should not close")
 	}
-	cl, closed := c.OnTick(3, ts2)
-	if !closed || cl != 2 {
-		t.Fatalf("close %v closed %v", cl, closed)
+	cl, closed, ok := c.OnTick(3, ts2)
+	if !closed || cl != 2 || !ok {
+		t.Fatalf("close %v closed %v ok %v", cl, closed, ok)
 	}
 	if c.Open == nil || c.Open.Close != 3 {
 		t.Fatal("open candle")
 	}
 	if c.Closes.Len() != 1 {
 		t.Fatal("ring len")
+	}
+}
+
+func TestCandleIgnoresOutOfOrderTick(t *testing.T) {
+	c := &indicator.IntervalCandles{Interval: indicator.Interval1Min}
+	ts0 := mustParse("2026-12-12T10:01:00.000Z")
+	c.OnTick(5, ts0)
+	_, _, ok := c.OnTick(1, mustParse("2026-12-12T10:00:00.000Z"))
+	if ok {
+		t.Fatal("older bucket tick should be ignored")
 	}
 }

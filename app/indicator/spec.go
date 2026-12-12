@@ -2,6 +2,8 @@ package indicator
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
 )
@@ -16,6 +18,19 @@ func (s Spec) Key() string {
 }
 
 // SpecKey is a hashable key without output (one instance serves all outputs).
+// SpecSignature returns a stable signature for a deduplicated spec set.
+func SpecSignature(specs []Spec) string {
+	if len(specs) == 0 {
+		return ""
+	}
+	keys := make([]string, len(specs))
+	for i, s := range specs {
+		keys[i] = s.InstanceKey()
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, "\x00")
+}
+
 func (s Spec) InstanceKey() string {
 	switch s.Name {
 	case "macd":

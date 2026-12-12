@@ -14,6 +14,8 @@ import (
 	"github.com/carpick/hackathon-2026-12-12/app/indicator"
 )
 
+const warmupIntervalDelay = 250 * time.Millisecond
+
 // WarmupFetcher loads historical closed bars for live symbol warm-up.
 type WarmupFetcher interface {
 	FetchClosedCloses(ctx context.Context, symbol, interval string, outputsize int) ([]float64, error)
@@ -68,17 +70,24 @@ func (f *HTTPWarmupFetcher) FetchClosedCloses(ctx context.Context, symbol, inter
 		return nil, fmt.Errorf("time_series status %d", resp.StatusCode)
 	}
 	var parsed struct {
-		Values []struct {
+		Status  string `json:"status"`
+		Message string `json:"message"`
+		Values  []struct {
 			Close string `json:"close"`
 		} `json:"values"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, err
 	}
+	if parsed.Status == "error" {
+		if parsed.Message != "" {
+			return nil, fmt.Errorf("time_series: %s", parsed.Message)
+		}
+		return nil, fmt.Errorf("time_series: api error")
+	}
 	if len(parsed.Values) == 0 {
 		return nil, nil
 	}
-	// API returns newest first; drop open bar at index 0.
 	vals := parsed.Values
 	if len(vals) > 1 {
 		vals = vals[1:]
@@ -103,16 +112,67 @@ func (s *Service) SetWarmupFetcher(f WarmupFetcher) {
 	s.warmup = f
 }
 
-func (s *Service) WarmupSymbol(ctx context.Context, symbol string) error {
-	if s.warmup == nil || strings.HasPrefix(symbol, "EVAL:") {
-		return nil
+func (s *Service) startWarmupLoop(ctx context.Context) {
+	if s.warmup == nil {
+		return
 	}
+	s.warmupWG.Add(1)
+	go func() {
+		defer s.warmupWG.Done()
+		s.runWarmupQueue(ctx)
+	}()
+}
+
+func (s *Service) runWarmupQueue(ctx context.Context) {
+	tick := time.NewTicker(warmupIntervalDelay)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.warmupStop:
+			return
+		case sym := <-s.warmupQueue:
+			if sym == "" {
+				continue
+			}
+			_ = s.warmupSymbolSync(ctx, sym)
+			select {
+			case <-tick.C:
+			case <-ctx.Done():
+				return
+			case <-s.warmupStop:
+				return
+			}
+		}
+	}
+}
+
+func (s *Service) enqueueWarmup(symbol string) {
+	if s.warmup == nil || strings.HasPrefix(symbol, "EVAL:") {
+		return
+	}
+	if !s.shards[shardFor(symbol)].symbolNeedsWarmup(symbol) {
+		return
+	}
+	select {
+	case s.warmupQueue <- symbol:
+	default:
+	}
+}
+
+func (s *Service) warmupSymbolSync(ctx context.Context, symbol string) error {
 	idx := s.index.load()
 	if _, ok := idx.NeedsIntraday[symbol]; !ok {
 		return nil
 	}
 	specs := idx.IndicatorSpecs[symbol]
 	for _, iv := range indicator.StreamIntervals {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		default:
+		}
 		closes, err := s.warmup.FetchClosedCloses(ctx, symbol, iv, indicator.CloseRingCapacity)
 		if err != nil {
 			if s.log != nil {
@@ -128,12 +188,21 @@ func (s *Service) WarmupSymbol(ctx context.Context, symbol string) error {
 	return nil
 }
 
+func (s *Service) WarmupSymbol(ctx context.Context, symbol string) error {
+	return s.warmupSymbolSync(ctx, symbol)
+}
+
 func (s *Service) WarmupLiveSymbols(ctx context.Context) {
 	idx := s.index.load()
 	for sym := range idx.NeedsIntraday {
 		if strings.HasPrefix(sym, "EVAL:") {
 			continue
 		}
-		_ = s.WarmupSymbol(ctx, sym)
+		s.enqueueWarmup(sym)
 	}
+}
+
+// IntervalCloseCountForTest exposes closed-bar depth for integration tests.
+func (s *Service) IntervalCloseCountForTest(symbol, interval string) int {
+	return s.shards[shardFor(symbol)].intervalCloseCount(symbol, interval)
 }

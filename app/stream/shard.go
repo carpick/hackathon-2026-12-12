@@ -21,14 +21,16 @@ func shardFor(symbol string) int {
 }
 
 type symbolMem struct {
-	hasState   bool
-	lastTickTS string
-	lastPrice  float64
-	candles    map[string]*indicator.IntervalCandles
-	indEngine  *indicator.SymbolEngine
-	indPrev    map[string]float64
-	indCur     map[string]float64
-	specCount  int
+	hasState      bool
+	lastTickTS    string
+	lastPrice     float64
+	candles       map[string]*indicator.IntervalCandles
+	indEngine     *indicator.SymbolEngine
+	indPrev       map[string]float64
+	indCur        map[string]float64
+	specSignature string
+	intervalWarm  map[string]bool
+	candlesDirty  bool
 }
 
 type ruleKey struct {
@@ -40,6 +42,11 @@ type tickResult struct {
 	symbolUpdate *streamrepo.SymbolState
 	ruleUpdates  []streamrepo.RuleState
 	alerts       []alertrepo.Alert
+}
+
+type shardSnapshot struct {
+	symbols     map[string]symbolMem
+	ruleMatched map[ruleKey]bool
 }
 
 type shard struct {
@@ -88,30 +95,110 @@ func (s *shard) processSync(tick Tick, idx *RuleIndex, now time.Time) tickResult
 	return <-resp
 }
 
+func cloneSymbolMem(mem *symbolMem) symbolMem {
+	if mem == nil {
+		return symbolMem{}
+	}
+	out := symbolMem{
+		hasState:      mem.hasState,
+		lastTickTS:    mem.lastTickTS,
+		lastPrice:     mem.lastPrice,
+		specSignature: mem.specSignature,
+		candlesDirty:  mem.candlesDirty,
+		indPrev:       cloneMap(mem.indPrev),
+		indCur:        cloneMap(mem.indCur),
+		candles:       indicator.CloneIntervals(mem.candles),
+	}
+	if mem.intervalWarm != nil {
+		out.intervalWarm = make(map[string]bool, len(mem.intervalWarm))
+		for k, v := range mem.intervalWarm {
+			out.intervalWarm[k] = v
+		}
+	}
+	return out
+}
+
+func (s *shard) snapshot() shardSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap := shardSnapshot{
+		symbols:     make(map[string]symbolMem, len(s.symbols)),
+		ruleMatched: make(map[ruleKey]bool, len(s.ruleMatched)),
+	}
+	for sym, mem := range s.symbols {
+		if mem != nil {
+			snap.symbols[sym] = cloneSymbolMem(mem)
+		}
+	}
+	for k, v := range s.ruleMatched {
+		snap.ruleMatched[k] = v
+	}
+	return snap
+}
+
+func (s *shard) restore(snap shardSnapshot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.symbols = make(map[string]*symbolMem, len(snap.symbols))
+	for sym, mem := range snap.symbols {
+		m := mem
+		m.indEngine = nil
+		s.symbols[sym] = &m
+	}
+	s.ruleMatched = make(map[ruleKey]bool, len(snap.ruleMatched))
+	for k, v := range snap.ruleMatched {
+		s.ruleMatched[k] = v
+	}
+}
+
+func (s *shard) removeRule(ruleID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.ruleMatched {
+		if k.ruleID == ruleID {
+			delete(s.ruleMatched, k)
+		}
+	}
+}
+
 func (s *shard) loadSymbol(sym string, lastTS string, snap json.RawMessage, specs []indicator.Spec) error {
-	price, intervals, err := indicator.DecodeSnapshot(snap)
+	price, intervals, indPrev, indCur, err := indicator.DecodeSnapshot(snap)
 	if err != nil {
 		return err
 	}
-	if intervals == nil {
-		intervals = make(map[string]*indicator.IntervalCandles)
-	}
-	for _, iv := range indicator.StreamIntervals {
-		if intervals[iv] == nil {
-			intervals[iv] = &indicator.IntervalCandles{Interval: iv}
-		}
-	}
-	indPrev, indCur := indicator.ReplayFromCandles(toSpecs(specs), intervals)
 	sp := toSpecs(specs)
+	sig := indicator.SpecSignature(sp)
 	mem := &symbolMem{
-		hasState:   lastTS != "" || price != 0 || len(indCur) > 0,
-		lastTickTS: lastTS,
-		lastPrice:  price,
-		candles:    intervals,
-		indEngine:  indicator.NewSymbolEngine(sp),
-		indPrev:    indPrev,
-		indCur:     indCur,
-		specCount:  len(sp),
+		hasState:      lastTS != "" || price != 0,
+		lastTickTS:    lastTS,
+		lastPrice:     price,
+		indPrev:       cloneMap(indPrev),
+		indCur:        cloneMap(indCur),
+		specSignature: sig,
+		intervalWarm:  make(map[string]bool),
+	}
+	if len(sp) > 0 {
+		mem.candles = intervals
+		if mem.candles == nil {
+			mem.candles = make(map[string]*indicator.IntervalCandles)
+		}
+		for _, iv := range indicator.StreamIntervals {
+			if mem.candles[iv] == nil {
+				mem.candles[iv] = &indicator.IntervalCandles{Interval: iv}
+			}
+			if mem.candles[iv].Closes.Len() > 0 {
+				mem.intervalWarm[iv] = true
+			}
+		}
+		mem.indEngine = indicator.NewSymbolEngine(sp)
+		for _, iv := range indicator.StreamIntervals {
+			if c := mem.candles[iv]; c != nil {
+				mem.indEngine.Replay(iv, c.Closes.Closes())
+			}
+		}
+		if len(mem.indCur) == 0 && len(mem.indPrev) == 0 {
+			mem.indPrev, mem.indCur = indicator.SimulateLiveBarCloses(sp, mem.candles)
+		}
 	}
 	s.mu.Lock()
 	s.symbols[sym] = mem
@@ -144,42 +231,101 @@ func (s *shard) lastTickTS(symbol string) (string, bool) {
 	return mem.lastTickTS, true
 }
 
+func (s *shard) symbolNeedsWarmup(symbol string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mem := s.symbols[symbol]
+	if mem == nil || mem.candles == nil {
+		return true
+	}
+	for _, iv := range indicator.StreamIntervals {
+		if !mem.intervalWarm[iv] {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time) tickResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.evaluateAndApplyLocked(tick, idx, now)
+}
+
+func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time) tickResult {
+	_, needsIntra := idx.NeedsIntraday[tick.Symbol]
 
 	mem := s.symbols[tick.Symbol]
 	if mem == nil {
 		mem = &symbolMem{
-			candles:   make(map[string]*indicator.IntervalCandles),
-			indPrev:   make(map[string]float64),
-			indCur:    make(map[string]float64),
-			indEngine: indicator.NewSymbolEngine(nil),
+			indPrev:      make(map[string]float64),
+			indCur:       make(map[string]float64),
+			intervalWarm: make(map[string]bool),
 		}
 		s.symbols[tick.Symbol] = mem
 	}
-	specs := idx.IndicatorSpecs[tick.Symbol]
-	s.ensureCandles(mem)
-	s.syncIndicatorEngine(mem, specs)
 
-	prev := buildEvalContext(mem.lastPrice, mem.indPrev)
-	if !mem.hasState {
-		prev = nil
-	}
-
-	for _, iv := range indicator.StreamIntervals {
-		c := mem.candles[iv]
-		closed, didClose := c.OnTick(tick.Price, tick.Timestamp)
-		if didClose {
-			mem.indPrev = cloneMap(mem.indCur)
-			merged := mem.indEngine.OnClose(iv, closed)
-			for k, v := range merged {
-				mem.indCur[k] = v
+	if mem.hasState && mem.lastTickTS != "" {
+		if prevTS, err := timefmt.ParseRFC3339(mem.lastTickTS); err == nil {
+			if tick.Timestamp.UTC().Before(prevTS) {
+				return tickResult{}
 			}
 		}
 	}
 
-	cur := buildEvalContext(tick.Price, mem.indCur)
+	specs := idx.IndicatorSpecs[tick.Symbol]
+	if needsIntra {
+		s.ensureCandles(mem)
+		s.syncIndicatorEngine(mem, specs)
+	}
+
+	var prev engine.EvalContext
+	if mem.hasState {
+		if needsIntra {
+			prev = buildEvalContext(mem.lastPrice, mem.indPrev)
+		} else {
+			prev = engine.EvalContext{"price": mem.lastPrice}
+		}
+	}
+
+	var pending []struct {
+		iv    string
+		close float64
+	}
+	anyBarClose := false
+	if needsIntra {
+		for _, iv := range indicator.StreamIntervals {
+			c := mem.candles[iv]
+			closed, didClose, accepted := c.OnTick(tick.Price, tick.Timestamp)
+			if !accepted {
+				return tickResult{}
+			}
+			if didClose {
+				pending = append(pending, struct {
+					iv    string
+					close float64
+				}{iv, closed})
+				anyBarClose = true
+			}
+		}
+		if anyBarClose {
+			mem.indPrev = cloneMap(mem.indCur)
+			for _, p := range pending {
+				merged := mem.indEngine.OnClose(p.iv, p.close)
+				for k, v := range merged {
+					mem.indCur[k] = v
+				}
+			}
+			mem.candlesDirty = true
+		}
+	}
+
+	var cur engine.EvalContext
+	if needsIntra {
+		cur = buildEvalContext(tick.Price, mem.indCur)
+	} else {
+		cur = engine.EvalContext{"price": tick.Price}
+	}
 
 	triggeredAt := timefmt.FormatUTC(tick.Timestamp)
 	detected := now.UTC()
@@ -223,7 +369,11 @@ func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time) tickResult {
 	mem.hasState = true
 	mem.lastTickTS = triggeredAt
 
-	snap, _ := indicator.EncodeSnapshot(tick.Price, mem.candles)
+	includeIntervals := needsIntra && mem.candlesDirty
+	snap, _ := indicator.EncodeSnapshot(tick.Price, mem.candles, mem.indPrev, mem.indCur, includeIntervals)
+	if includeIntervals {
+		mem.candlesDirty = false
+	}
 	su := &streamrepo.SymbolState{
 		Symbol:     tick.Symbol,
 		LastTickTS: triggeredAt,
@@ -246,44 +396,72 @@ func (s *shard) ensureCandles(mem *symbolMem) {
 
 func (s *shard) syncIndicatorEngine(mem *symbolMem, specs []indicator.Spec) {
 	sp := toSpecs(specs)
-	if len(sp) != mem.specCount {
-		mem.indEngine = indicator.NewSymbolEngine(sp)
-		for _, iv := range indicator.StreamIntervals {
-			mem.indEngine.Replay(iv, mem.candles[iv].Closes.Closes())
-		}
-		mem.indPrev, mem.indCur = indicator.ReplayFromCandles(sp, mem.candles)
-		mem.specCount = len(sp)
+	sig := indicator.SpecSignature(sp)
+	if sig == mem.specSignature && mem.indEngine != nil {
+		return
 	}
+	mem.indEngine = indicator.NewSymbolEngine(sp)
+	for _, iv := range indicator.StreamIntervals {
+		if c := mem.candles[iv]; c != nil {
+			mem.indEngine.Replay(iv, c.Closes.Closes())
+		}
+	}
+	if len(mem.indCur) == 0 {
+		mem.indPrev, mem.indCur = indicator.SimulateLiveBarCloses(sp, mem.candles)
+	}
+	mem.specSignature = sig
 }
 
-func (s *shard) applyWarmup(symbol string, interval string, closes []float64, specs []indicator.Spec) {
+func (s *shard) applyWarmup(symbol string, interval string, historical []float64, specs []indicator.Spec) bool {
+	if len(historical) == 0 {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	mem := s.symbols[symbol]
 	if mem == nil {
 		mem = &symbolMem{
-			candles:   make(map[string]*indicator.IntervalCandles),
-			indPrev:   make(map[string]float64),
-			indCur:    make(map[string]float64),
-			indEngine: indicator.NewSymbolEngine(nil),
+			indPrev:      make(map[string]float64),
+			indCur:       make(map[string]float64),
+			intervalWarm: make(map[string]bool),
 		}
 		s.symbols[symbol] = mem
 	}
 	s.ensureCandles(mem)
+	if mem.intervalWarm[interval] && mem.candles[interval].Closes.Len() > 0 {
+		return false
+	}
 	c := mem.candles[interval]
-	if c == nil {
-		return
-	}
-	for _, cl := range closes {
-		c.Closes.Append(cl)
-	}
+	merged := indicator.MergeHistoricalCloses(c.Closes.Closes(), historical)
+	indicator.ReplaceCloses(c, merged)
+	mem.intervalWarm[interval] = true
+	mem.candlesDirty = true
+
 	sp := toSpecs(specs)
+	sig := indicator.SpecSignature(sp)
 	mem.indEngine = indicator.NewSymbolEngine(sp)
 	for _, iv := range indicator.StreamIntervals {
-		mem.indEngine.Replay(iv, mem.candles[iv].Closes.Closes())
+		if ic := mem.candles[iv]; ic != nil {
+			mem.indEngine.Replay(iv, ic.Closes.Closes())
+		}
 	}
-	mem.indPrev, mem.indCur = indicator.ReplayFromCandles(sp, mem.candles)
-	mem.specCount = len(sp)
+	mem.indPrev, mem.indCur = indicator.SimulateLiveBarCloses(sp, mem.candles)
+	mem.specSignature = sig
+	return true
+}
+
+func (s *shard) intervalCloseCount(symbol, interval string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mem := s.symbols[symbol]
+	if mem == nil || mem.candles == nil {
+		return 0
+	}
+	c := mem.candles[interval]
+	if c == nil {
+		return 0
+	}
+	return c.Closes.Len()
 }
 
 func buildEvalContext(price float64, ind map[string]float64) engine.EvalContext {
