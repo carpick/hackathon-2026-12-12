@@ -17,10 +17,20 @@ Vite + React + TypeScript front-end embedded by `web/embed.go` (`//go:embed dist
 | `src/config.ts` | Feature flags (`VITE_ENABLE_NEWS_RULES`) |
 | `dist/` | Production build output consumed by Go embed (run `npm run build`) |
 
+## Local full stack
+
+From the repository root:
+
+```bash
+make dev    # air/go serve + Vite (preferred)
+make start  # build dist + Go binary, serve on PORT
+make check  # web + Go verification
+```
+
 ## Scripts
 
 ```bash
-npm run dev        # Vite dev server (proxies /users, /healthz, /openapi.yaml, /docs → :8080)
+npm run dev        # Vite dev server (proxies API routes → PORT or VITE_API_TARGET, default :8080)
 npm run typecheck  # tsc --noEmit (strict, no any)
 npm run lint       # ESLint
 npm test           # Vitest unit tests
