@@ -49,7 +49,7 @@ func NewFixtureClient(path string) (*FixtureClient, error) {
 	}, nil
 }
 
-func (f *FixtureClient) DailySeries(_ context.Context, symbol string, outputsize int, _ string) ([]indicators.Candle, error) {
+func (f *FixtureClient) DailySeries(_ context.Context, symbol string, outputsize int, lastClosed string) ([]indicators.Candle, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls[symbol]++
@@ -57,11 +57,21 @@ func (f *FixtureClient) DailySeries(_ context.Context, symbol string, outputsize
 	if !ok {
 		return nil, nil
 	}
-	if outputsize <= 0 || outputsize >= len(all) {
-		return append([]indicators.Candle(nil), all...), nil
+	filtered := all
+	if lastClosed != "" {
+		closed := make([]indicators.Candle, 0, len(all))
+		for _, c := range all {
+			if c.Datetime <= lastClosed {
+				closed = append(closed, c)
+			}
+		}
+		filtered = closed
 	}
-	start := len(all) - outputsize
-	return append([]indicators.Candle(nil), all[start:]...), nil
+	if outputsize <= 0 || outputsize >= len(filtered) {
+		return append([]indicators.Candle(nil), filtered...), nil
+	}
+	start := len(filtered) - outputsize
+	return append([]indicators.Candle(nil), filtered[start:]...), nil
 }
 
 func (f *FixtureClient) FetchJSON(context.Context, string, url.Values) ([]byte, error) {

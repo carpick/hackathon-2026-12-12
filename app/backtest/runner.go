@@ -34,6 +34,7 @@ type Options struct {
 	Now      time.Time
 	Lookback int
 	Market   MarketData
+	Fields   FieldData
 }
 
 // Run evaluates the rule over the recent daily window per symbol.
@@ -54,7 +55,7 @@ func Run(ctx context.Context, rule Rule, opt Options) ([]Alert, error) {
 	// Extra lookback history before the evaluation window warms indicators on day 1.
 	outputsize := opt.Days + 2*lookback + 1
 
-	var out []Alert
+	out := []Alert{}
 	for _, sym := range rule.Symbols {
 		lastClosed := twelvedata.LastClosedDailyDate(opt.Now, sym)
 		all, err := opt.Market.DailySeries(ctx, sym, outputsize, lastClosed)
@@ -65,7 +66,7 @@ func Run(ctx context.Context, rule Rule, opt Options) ([]Alert, error) {
 		if len(window) == 0 {
 			continue
 		}
-		alerts, err := walkSymbol(rule.Condition, sym, all, window)
+		alerts, err := walkSymbol(ctx, rule.Condition, sym, all, window, opt.Fields)
 		if err != nil {
 			return nil, err
 		}
@@ -74,16 +75,35 @@ func Run(ctx context.Context, rule Rule, opt Options) ([]Alert, error) {
 	return out, nil
 }
 
-func walkSymbol(cond engine.Condition, sym string, fullHistory, window []indicators.Candle) ([]Alert, error) {
-	var out []Alert
+func walkSymbol(ctx context.Context, cond engine.Condition, sym string, fullHistory, window []indicators.Candle, fields FieldData) ([]Alert, error) {
+	out := []Alert{}
 	matched := false
 	var prev engine.EvalContext
 	havePrev := false
+
+	fieldCtx, err := fieldContext(ctx, cond, sym, fields)
+	if err != nil {
+		return nil, err
+	}
+
+	if before := twelvedata.DayBefore(fullHistory, window[0].Datetime); before != "" {
+		prev, err = buildContext(cond, sym, fullHistory, before)
+		if err != nil {
+			return nil, err
+		}
+		mergeEvalContext(prev, fieldCtx)
+		havePrev = true
+		if engine.Eval(cond, prev, prev) {
+			matched = true
+		}
+	}
+
 	for _, bar := range window {
 		cur, err := buildContext(cond, sym, fullHistory, bar.Datetime)
 		if err != nil {
 			return nil, err
 		}
+		mergeEvalContext(cur, fieldCtx)
 		var prevCtx engine.EvalContext
 		if havePrev {
 			prevCtx = prev
@@ -104,6 +124,17 @@ func walkSymbol(cond engine.Condition, sym string, fullHistory, window []indicat
 		havePrev = true
 	}
 	return out, nil
+}
+
+func fieldContext(ctx context.Context, cond engine.Condition, sym string, fields FieldData) (engine.EvalContext, error) {
+	if fields == nil {
+		return engine.EvalContext{}, nil
+	}
+	paths := collectFieldPaths(cond)
+	if len(paths) == 0 {
+		return engine.EvalContext{}, nil
+	}
+	return resolveFields(ctx, fields, sym, paths)
 }
 
 func buildContext(cond engine.Condition, symbol string, candles []indicators.Candle, date string) (engine.EvalContext, error) {
@@ -203,6 +234,6 @@ func putIndicatorValue(raw json.RawMessage, cur engine.EvalContext, out map[stri
 	}
 	key := indicatorKey(*op.Indicator)
 	if v, ok := cur[key]; ok {
-		out[op.Indicator.Name] = v
+		out[key] = v
 	}
 }
