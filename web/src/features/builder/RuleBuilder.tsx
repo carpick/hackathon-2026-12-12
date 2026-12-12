@@ -93,12 +93,15 @@ export function RuleBuilder(props: {
           <h2 className="text-lg font-semibold text-zinc-100">Trader presets</h2>
           <span
             className={`rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide ${
-              mode === 'stream'
-                ? 'bg-sky-950 text-sky-300 ring-1 ring-sky-800'
-                : 'bg-violet-950 text-violet-300 ring-1 ring-violet-800'
+              mode === 'news'
+                ? 'bg-rose-950 text-rose-300 ring-1 ring-rose-800'
+                : mode === 'stream'
+                  ? 'bg-sky-950 text-sky-300 ring-1 ring-sky-800'
+                  : 'bg-violet-950 text-violet-300 ring-1 ring-violet-800'
             }`}
           >
-            {mode === 'stream' ? 'Stream' : 'Daily'} mode
+            {mode === 'news' ? 'News' : mode === 'stream' ? 'Stream' : 'Daily'}{' '}
+            mode
           </span>
         </div>
         {mixed && (
@@ -176,7 +179,7 @@ export function RuleBuilder(props: {
             <code className="rounded bg-zinc-900 px-1 font-mono text-emerald-200">
               {submit.ruleId}
             </code>
-            . Switched to Dashboard to view active rules.
+            . Opening Dashboard…
           </p>
         )}
         {submit.kind === 'error' && (

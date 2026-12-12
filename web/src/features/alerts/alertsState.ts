@@ -1,4 +1,5 @@
 import type { Alert, Rfc3339UtcTimestamp } from '../../api/types.ts'
+import type { RuleMode } from '../../domain/rules.ts'
 
 /** Merge incremental poll results; newest `detected_at` first. */
 export function mergeAlerts(
@@ -16,7 +17,18 @@ export function mergeAlerts(
 }
 
 export function compareAlertsNewestFirst(a: Alert, b: Alert): number {
-  return b.detected_at.localeCompare(a.detected_at)
+  const ta = Date.parse(a.detected_at)
+  const tb = Date.parse(b.detected_at)
+  if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) {
+    return tb - ta
+  }
+  if (!Number.isNaN(ta) && Number.isNaN(tb)) {
+    return -1
+  }
+  if (Number.isNaN(ta) && !Number.isNaN(tb)) {
+    return 1
+  }
+  return b.alert_id.localeCompare(a.alert_id)
 }
 
 /** `since` for the next incremental poll (`detected_at >= since`). */
@@ -24,13 +36,13 @@ export function latestDetectedAt(alerts: Alert[]): Rfc3339UtcTimestamp | undefin
   if (alerts.length === 0) {
     return undefined
   }
-  let max = alerts[0]!.detected_at
+  let newest = alerts[0]!
   for (const a of alerts) {
-    if (a.detected_at > max) {
-      max = a.detected_at
+    if (compareAlertsNewestFirst(a, newest) < 0) {
+      newest = a
     }
   }
-  return max
+  return newest.detected_at
 }
 
 export type TimeWindow = '1h' | '24h' | 'all'
@@ -66,7 +78,7 @@ export function detectionLatencyMs(
 }
 
 export function showDetectionLatencyForRuleMode(
-  mode: 'stream' | 'daily' | undefined,
+  mode: RuleMode | undefined,
 ): boolean {
   return mode === 'stream'
 }

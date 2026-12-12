@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Alert } from '../../api/types.ts'
 import { asRfc3339UtcTimestamp } from '../../api/dates.ts'
 import {
+  compareAlertsNewestFirst,
   latestDetectedAt,
   mergeAlerts,
   showDetectionLatencyForRuleMode,
@@ -44,6 +45,23 @@ describe('alertsState', () => {
   it('shows latency badge only for stream rules', () => {
     expect(showDetectionLatencyForRuleMode('stream')).toBe(true)
     expect(showDetectionLatencyForRuleMode('daily')).toBe(false)
+    expect(showDetectionLatencyForRuleMode('news')).toBe(false)
     expect(showDetectionLatencyForRuleMode(undefined)).toBe(false)
+  })
+
+  it('sorts and picks latest by parsed time, not string compare', () => {
+    const withFrac = alert('a-frac', '2026-12-12T10:00:00.5Z')
+    const wholeSecond = alert('a-whole', '2026-12-12T10:00:00Z')
+    expect(compareAlertsNewestFirst(withFrac, wholeSecond)).toBeLessThan(0)
+    const merged = mergeAlerts([wholeSecond], [withFrac])
+    expect(merged[0]?.alert_id).toBe('a-frac')
+    expect(latestDetectedAt(merged)).toBe('2026-12-12T10:00:00.5Z')
+  })
+
+  it('tie-breaks equal timestamps by alert_id', () => {
+    const a = alert('b-id', '2026-12-12T10:00:00Z')
+    const b = alert('a-id', '2026-12-12T10:00:00Z')
+    expect(compareAlertsNewestFirst(a, b)).toBeLessThan(0)
+    expect(mergeAlerts([b], [a])[0]?.alert_id).toBe('b-id')
   })
 })

@@ -22,6 +22,7 @@ export default function App() {
   const [userId, setUserId] = useState(loadUserId)
   const [tab, setTab] = useState<Tab>('dashboard')
   const [rulesRefreshToken, setRulesRefreshToken] = useState(0)
+  const [createdRuleId, setCreatedRuleId] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -47,8 +48,9 @@ export default function App() {
     }
   }, [])
 
-  const onRuleCreated = useCallback(() => {
+  const onRuleCreated = useCallback((ruleId: string) => {
     setRulesRefreshToken((t) => t + 1)
+    setCreatedRuleId(ruleId)
     setTab('dashboard')
   }, [])
 
@@ -118,9 +120,12 @@ export default function App() {
       <main className="mx-auto w-full max-w-6xl min-w-0 flex-1 px-4 py-8">
         {tab === 'dashboard' ? (
           <Dashboard
+            key={userId}
             userId={userId}
             onOpenBuilder={() => setTab('rules')}
             rulesRefreshToken={rulesRefreshToken}
+            createdRuleId={createdRuleId}
+            onDismissCreatedRule={() => setCreatedRuleId(null)}
           />
         ) : (
           <RuleBuilder userId={userId} onRuleCreated={onRuleCreated} />

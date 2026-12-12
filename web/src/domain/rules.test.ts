@@ -29,6 +29,7 @@ describe('rules domain', () => {
         right: { value: 0 },
       }),
     ).toBe('daily')
+    expect(computeRuleMode({ news: {} })).toBe('news')
   })
 
   it('detects intraday indicators and mixed intervals', () => {

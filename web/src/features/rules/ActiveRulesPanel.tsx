@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useRef,
   useState,
 } from 'react'
 import { ApiError } from '../../api/errors.ts'
@@ -30,16 +31,25 @@ export const ActiveRulesPanel = forwardRef<
   const [rules, setRules] = useState<Rule[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [deletingIds, setDeletingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  )
+  const loadRequestRef = useRef(0)
 
   const load = useCallback(async () => {
+    const requestId = ++loadRequestRef.current
     setError(null)
     try {
       const client = createApiClient()
       const res = await client.listRules(userId)
+      if (requestId !== loadRequestRef.current) {
+        return
+      }
       setRules(res.rules)
-      onRulesChange?.(res.rules)
     } catch (e) {
+      if (requestId !== loadRequestRef.current) {
+        return
+      }
       if (e instanceof ApiError) {
         setError(e.body.error)
       } else if (e instanceof Error) {
@@ -48,9 +58,11 @@ export const ActiveRulesPanel = forwardRef<
         setError('Failed to load rules')
       }
     } finally {
-      setLoading(false)
+      if (requestId === loadRequestRef.current) {
+        setLoading(false)
+      }
     }
-  }, [userId, onRulesChange])
+  }, [userId])
 
   useImperativeHandle(ref, () => ({
     refresh: async () => {
@@ -62,7 +74,16 @@ export const ActiveRulesPanel = forwardRef<
   useEffect(() => {
     setLoading(true)
     void load()
+    return () => {
+      loadRequestRef.current += 1
+    }
   }, [load])
+
+  useEffect(() => {
+    if (!loading) {
+      onRulesChange?.(rules)
+    }
+  }, [rules, loading, onRulesChange])
 
   const onDelete = async (rule: Rule) => {
     const ok = window.confirm(
@@ -70,17 +91,19 @@ export const ActiveRulesPanel = forwardRef<
     )
     if (!ok) return
 
-    const prev = rules
-    setDeletingId(rule.rule_id)
-    const next = prev.filter((x) => x.rule_id !== rule.rule_id)
-    setRules(next)
-    onRulesChange?.(next)
+    setDeletingIds((prev) => new Set(prev).add(rule.rule_id))
+    setRules((prev) => prev.filter((x) => x.rule_id !== rule.rule_id))
     try {
       const client = createApiClient()
       await client.deleteRule(userId, rule.rule_id)
       onRuleDeleted?.(rule.rule_id)
     } catch (e) {
-      setRules(prev)
+      setRules((prev) => {
+        if (prev.some((x) => x.rule_id === rule.rule_id)) {
+          return prev
+        }
+        return [...prev, rule]
+      })
       const msg =
         e instanceof ApiError
           ? e.body.error
@@ -89,7 +112,11 @@ export const ActiveRulesPanel = forwardRef<
             : 'Delete failed'
       window.alert(msg)
     } finally {
-      setDeletingId(null)
+      setDeletingIds((prev) => {
+        const next = new Set(prev)
+        next.delete(rule.rule_id)
+        return next
+      })
     }
   }
 
@@ -136,7 +163,7 @@ export const ActiveRulesPanel = forwardRef<
               rule={rule}
               onBacktest={onBacktest}
               onDelete={(r) => void onDelete(r)}
-              deleting={deletingId === rule.rule_id}
+              deleting={deletingIds.has(rule.rule_id)}
             />
           </li>
         ))}

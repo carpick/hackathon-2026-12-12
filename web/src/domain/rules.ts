@@ -3,7 +3,20 @@ import { serializeCondition } from '../api/serialize.ts'
 
 const INTRADAY: ReadonlySet<Interval> = new Set(['1min', '5min', '1h'])
 
-export type RuleMode = 'daily' | 'stream'
+export type RuleMode = 'daily' | 'stream' | 'news'
+
+function conditionHasNews(condition: Condition): boolean {
+  if ('news' in condition) {
+    return true
+  }
+  if ('all' in condition) {
+    return condition.all.some((c) => conditionHasNews(c))
+  }
+  if ('any' in condition) {
+    return condition.any.some((c) => conditionHasNews(c))
+  }
+  return false
+}
 
 function operandInterval(operand: Operand): Interval | undefined {
   if ('indicator' in operand) {
@@ -21,15 +34,19 @@ function operandIs1Day(operand: Operand): boolean {
 }
 
 export function computeRuleMode(condition: Condition): RuleMode {
-  if (walkCondition(condition, (c) => {
+  const hasNews = conditionHasNews(condition)
+  const hasDailyOperand = walkCondition(condition, (c) => {
     if (!('left' in c)) return false
-    return (
-      operandIs1Day(c.left) ||
-      operandIs1Day(c.right) ||
-      operandIsField(c.left) ||
-      operandIsField(c.right)
-    )
-  })) {
+    return operandIs1Day(c.left) || operandIs1Day(c.right)
+  })
+  const hasField = walkCondition(condition, (c) => {
+    if (!('left' in c)) return false
+    return operandIsField(c.left) || operandIsField(c.right)
+  })
+  if (hasNews && !hasDailyOperand && !hasField) {
+    return 'news'
+  }
+  if (hasDailyOperand || hasField) {
     return 'daily'
   }
   return 'stream'

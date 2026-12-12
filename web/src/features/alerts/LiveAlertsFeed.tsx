@@ -4,7 +4,7 @@ import { ApiError } from '../../api/errors.ts'
 import { createApiClient } from '../../api/client.ts'
 import { formatRfc3339UtcTimestamp } from '../../api/dates.ts'
 import type { Alert, Rule } from '../../api/types.ts'
-import { computeRuleMode } from '../../domain/rules.ts'
+import { computeRuleMode, type RuleMode } from '../../domain/rules.ts'
 import {
   detectionLatencyMs,
   filterAlertsByTimeWindow,
@@ -43,7 +43,7 @@ export function LiveAlertsFeed(props: {
   }, [props.rules])
 
   const ruleModeById = useMemo(() => {
-    const m = new Map<string, 'daily' | 'stream'>()
+    const m = new Map<string, RuleMode>()
     for (const r of props.rules) {
       m.set(r.rule_id, computeRuleMode(r.condition))
     }
@@ -200,8 +200,12 @@ export function LiveAlertsFeed(props: {
         </p>
       )}
 
-      {!loading && displayed.length === 0 && (
-        <p className="text-sm text-zinc-500">No alerts match your filters.</p>
+      {!loading && !error && displayed.length === 0 && (
+        <p className="text-sm text-zinc-500">
+          {alerts.length > 0
+            ? 'No alerts match your filters.'
+            : 'No alerts yet.'}
+        </p>
       )}
 
       <ul className="flex max-h-[min(70vh,640px)] flex-col gap-2 overflow-y-auto overflow-x-hidden">

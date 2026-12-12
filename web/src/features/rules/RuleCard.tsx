@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { Rule } from '../../api/types.ts'
 import { computeRuleMode, strictConditionJson } from '../../domain/rules.ts'
 import {
-  BACKTEST_INTRADAY_REASON,
+  backtestDisabledReason,
   canRunBacktest,
 } from './backtestEligibility.ts'
 import { summarizeCondition } from './conditionSummary.ts'
@@ -18,6 +18,16 @@ export function RuleCard(props: {
   const mode = computeRuleMode(props.rule.condition)
   const summary = summarizeCondition(props.rule.condition)
   const backtestOk = canRunBacktest(props.rule.condition)
+  const backtestReason = backtestDisabledReason(props.rule.condition)
+
+  const modeBadge =
+    mode === 'news'
+      ? 'bg-rose-950 text-rose-300 ring-1 ring-rose-800'
+      : mode === 'stream'
+        ? 'bg-sky-950 text-sky-300 ring-1 ring-sky-800'
+        : 'bg-violet-950 text-violet-300 ring-1 ring-violet-800'
+  const modeLabel =
+    mode === 'news' ? 'News' : mode === 'stream' ? 'Stream' : 'Daily'
 
   return (
     <article className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4">
@@ -31,13 +41,9 @@ export function RuleCard(props: {
           </p>
         </div>
         <span
-          className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${
-            mode === 'stream'
-              ? 'bg-sky-950 text-sky-300 ring-1 ring-sky-800'
-              : 'bg-violet-950 text-violet-300 ring-1 ring-violet-800'
-          }`}
+          className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${modeBadge}`}
         >
-          {mode === 'stream' ? 'Stream' : 'Daily'}
+          {modeLabel}
         </span>
       </div>
 
@@ -66,7 +72,7 @@ export function RuleCard(props: {
           </button>
         ) : (
           <span className="max-w-full text-xs leading-relaxed text-zinc-500">
-            {BACKTEST_INTRADAY_REASON}
+            {backtestReason}
           </span>
         )}
         <button

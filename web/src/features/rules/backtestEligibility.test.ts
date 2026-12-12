@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { canRunBacktest } from './backtestEligibility.ts'
+import {
+  BACKTEST_NEWS_REASON,
+  canRunBacktest,
+  backtestDisabledReason,
+} from './backtestEligibility.ts'
 
 describe('canRunBacktest', () => {
   it('allows daily and price-only stream rules', () => {
@@ -30,5 +34,18 @@ describe('canRunBacktest', () => {
         right: { value: 40 },
       }),
     ).toBe(false)
+  })
+
+  it('blocks news rules with backend-aligned reason', () => {
+    expect(
+      canRunBacktest({
+        news: {},
+      }),
+    ).toBe(false)
+    expect(
+      backtestDisabledReason({
+        news: { contains: 'earnings' },
+      }),
+    ).toBe(BACKTEST_NEWS_REASON)
   })
 })
