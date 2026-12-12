@@ -1,0 +1,53 @@
+# Alert Engine Web UI
+
+Vite + React + TypeScript front-end embedded by `web/embed.go` (`//go:embed dist/*`).
+
+## Layout
+
+| Path | Purpose |
+| --- | --- |
+| `src/api/` | OpenAPI-aligned types, `ApiError`, typed `createApiClient`, date helpers |
+| `src/domain/` | Rule mode / interval validation helpers and strict condition JSON |
+| `src/App.tsx` | Shell: health indicator, persisted `user_id`, nav placeholders |
+| `src/config.ts` | Feature flags (`VITE_ENABLE_NEWS_RULES`) |
+| `dist/` | Production build output consumed by Go embed (run `npm run build`) |
+
+## Scripts
+
+```bash
+npm run dev        # Vite dev server (proxies /users, /healthz, /openapi.yaml, /docs → :8080)
+npm run typecheck  # tsc --noEmit (strict, no any)
+npm run lint       # ESLint
+npm test           # Vitest unit tests
+npm run build      # typecheck + Vite build → dist/
+```
+
+## API contract
+
+Types mirror `api/openapi.yaml` and backend validation (`DisallowUnknownFields`):
+
+- Rules: `POST /users/{user_id}/rules` → `201 {"rule_id"}`, `GET` → `{"rules":[...]}`, `DELETE` → `204`.
+- Alerts: `GET /users/{user_id}/alerts?since=<RFC3339>` — `triggered_at` / `detected_at` are RFC 3339 UTC strings.
+- Backtest: `GET /users/{user_id}/rules/{rule_id}/backtest?days=` — `triggered_at` is `YYYY-MM-DD`.
+- Health: `GET /healthz` → `{"status":"ok"}`.
+
+Use `formatRfc3339UtcTimestamp` vs `formatCalendarDate` — do not share parsers.
+
+`/eval/ticks` is intentionally omitted from the client (Bearer-only server endpoint).
+
+Serialize create-rule payloads with `serializeCondition` / `strictConditionJson` so only allowed keys are sent.
+
+## Feature flags
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `VITE_ENABLE_NEWS_RULES` | `false` | When `true`, UI may expose `{"news":{...}}` conditions (#8). |
+
+## Verification
+
+From repo root:
+
+```bash
+cd web && npm ci && npm run typecheck && npm run lint && npm test && npm run build
+go test ./...
+```
