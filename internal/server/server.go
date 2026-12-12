@@ -100,12 +100,39 @@ const docsHTML = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>Alert Engine API</title>
-  <style>body{font-family:system-ui,sans-serif;max-width:52rem;margin:2rem auto;padding:0 1rem;line-height:1.5}</style>
+  <style>
+    html, body { margin: 0; height: 100%; background: #09090b; }
+    noscript {
+      display: block;
+      font-family: system-ui, sans-serif;
+      max-width: 40rem;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      line-height: 1.5;
+      color: #e4e4e7;
+    }
+    noscript a { color: #34d399; }
+  </style>
 </head>
 <body>
-  <h1>Alert Engine API</h1>
-  <p>Machine-readable spec: <a href="/openapi.yaml">/openapi.yaml</a></p>
-  <p>Health: <a href="/healthz">/healthz</a></p>
+  <noscript>
+    <h1>Alert Engine API</h1>
+    <p>JavaScript is required for the interactive API reference. You can still use:</p>
+    <ul>
+      <li><a href="/openapi.yaml">OpenAPI spec (/openapi.yaml)</a></li>
+      <li><a href="/healthz">Health check (/healthz)</a></li>
+    </ul>
+  </noscript>
+  <div id="app"></div>
+  <script src="https://cdn.jsdelivr.net/npm/@scalar/api-reference"></script>
+  <script>
+    Scalar.createApiReference('#app', {
+      url: '/openapi.yaml',
+      forceDarkModeState: 'dark',
+      hideDarkModeToggle: true,
+    });
+  </script>
 </body>
 </html>`

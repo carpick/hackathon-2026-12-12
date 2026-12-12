@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { serializeCondition } from '../../api/serialize.ts'
-import { listPresets } from './presets.ts'
+import { computeRuleMode } from '../../domain/rules.ts'
+import { applyPreset, listPresets } from './presets.ts'
 
 describe('trader presets', () => {
   it('serializes without unknown keys', () => {
@@ -10,10 +11,17 @@ describe('trader presets', () => {
     }
   })
 
-  it('includes core presets when news is disabled', () => {
+  it('includes core presets', () => {
     const ids = listPresets().map((p) => p.id)
     expect(ids).toContain('stream-breakout-rsi')
     expect(ids).toContain('crypto-momentum')
-    expect(ids).not.toContain('breaking-news')
+  })
+
+  it('ships the one-click News preset by default (level 9 UI-02)', () => {
+    const ids = listPresets().map((p) => p.id)
+    expect(ids).toContain('breaking-news')
+    const req = applyPreset('breaking-news')
+    expect(req?.symbols).toEqual(['TSLA'])
+    expect(req && computeRuleMode(req.condition)).toBe('news')
   })
 })

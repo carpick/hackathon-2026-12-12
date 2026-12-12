@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { USER_ID_STORAGE_KEY } from '../config.ts'
 import {
   DEFAULT_USER_ID,

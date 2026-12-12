@@ -66,18 +66,39 @@ function formatComparison(c: {
 
 /** Human-readable one-line condition summary for rule cards. */
 export function summarizeCondition(condition: Condition): string {
+  return summarize(condition, false)
+}
+
+/**
+ * Nested groups with more than one child are parenthesized so the card shows
+ * the grouping that was saved (`A AND (B OR C)`, not `A AND B OR C`).
+ */
+function summarize(condition: Condition, nested: boolean): string {
   if ('news' in condition) {
     const q = condition.news.contains
     return q ? `news contains "${q}"` : 'news condition'
   }
   if ('all' in condition) {
-    return condition.all.map(summarizeCondition).join(' AND ')
+    return joinGroup(condition.all, ' AND ', nested)
   }
   if ('any' in condition) {
-    return condition.any.map(summarizeCondition).join(' OR ')
+    return joinGroup(condition.any, ' OR ', nested)
   }
   if ('left' in condition && 'op' in condition && 'right' in condition) {
     return formatComparison(condition)
   }
   return 'condition'
+}
+
+function joinGroup(
+  children: Condition[],
+  separator: string,
+  nested: boolean,
+): string {
+  const [only] = children
+  if (children.length === 1 && only) {
+    return summarize(only, nested)
+  }
+  const text = children.map((c) => summarize(c, true)).join(separator)
+  return nested ? `(${text})` : text
 }

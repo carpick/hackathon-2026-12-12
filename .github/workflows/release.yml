@@ -142,6 +142,9 @@ jobs:
   deploy:
     needs: tag-and-release
     if: needs.tag-and-release.outputs.created == 'true'
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/deploy.yml
     with:
       tag: ${{ needs.tag-and-release.outputs.tag }}

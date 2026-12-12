@@ -44,6 +44,13 @@ export function RuleBuilder(props: {
   const mode = useMemo(() => computeRuleMode(condition), [condition])
   const mixed = useMemo(() => hasMixedIntervals(condition), [condition])
 
+  const createDisabledReason =
+    submit.kind === 'loading'
+      ? 'Creating rule…'
+      : mixed
+        ? 'Cannot create: a rule cannot combine 1day indicators with intraday (1min, 5min, 1h) in one condition tree.'
+        : undefined
+
   const applyPresetById = useCallback((id: string) => {
     const preset = applyPreset(id)
     if (!preset) return
@@ -85,9 +92,10 @@ export function RuleBuilder(props: {
     setSubmit({ kind: 'loading' })
     try {
       const client = createApiClient()
-      const res = await client.createRule(props.userId, body)
+      const ownerId = props.userId
+      const res = await client.createRule(ownerId, body)
       setSubmit({ kind: 'success', ruleId: res.rule_id })
-      props.onRuleCreated?.(res.rule_id, props.userId)
+      props.onRuleCreated?.(res.rule_id, ownerId)
     } catch (e) {
       if (e instanceof ApiError) {
         setSubmit({ kind: 'error', message: e.body.error })
@@ -180,6 +188,7 @@ export function RuleBuilder(props: {
         <button
           type="button"
           disabled={submit.kind === 'loading' || mixed}
+          title={createDisabledReason}
           onClick={() => void onSubmit()}
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-zinc-950 hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
         >

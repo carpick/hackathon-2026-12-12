@@ -416,3 +416,20 @@ func assertErrorJSON(t *testing.T, resp *http.Response) {
 		t.Fatalf("want error string got %v", out)
 	}
 }
+
+// Without TWELVEDATA_API_KEY there is no market client: backtest must fail
+// loudly instead of returning 200 with an empty window (#33).
+func TestBacktestWithoutMarketIsUnavailable(t *testing.T) {
+	h := testutil.NewHarnessWithoutMarket(t)
+	body := `{"name":"daily","symbols":["AAPL"],"condition":{"left":{"price":{}},"op":"gt","right":{"indicator":{"name":"sma","interval":"1day","time_period":20}}}}`
+	ruleID := postRule(t, h, "u", body)
+	resp, err := http.Get(h.Server.URL + "/users/u/rules/" + ruleID + "/backtest?days=30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", resp.StatusCode)
+	}
+	assertErrorJSON(t, resp)
+}

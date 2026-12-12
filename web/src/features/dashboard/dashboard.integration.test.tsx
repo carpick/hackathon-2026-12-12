@@ -54,6 +54,9 @@ describe('dashboard integration', () => {
           200,
         )
       }
+      if (method === 'POST' && url.endsWith('/rules')) {
+        return jsonResponse({ rule_id: 'rule-created-by-qa' }, 201)
+      }
       if (method === 'DELETE' && url.includes('/rules/')) {
         return new Response(null, { status: 204 })
       }
@@ -109,5 +112,52 @@ describe('dashboard integration', () => {
     await waitFor(() => {
       expect(screen.queryByText('Price pop')).toBeNull()
     })
+  })
+
+  async function switchWorkspace(toUserId: string) {
+    const trigger = screen.getByRole('button', {
+      name: new RegExp(
+        `(trader-1|qa-ui-1|${toUserId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`,
+        'i',
+      ),
+    })
+    fireEvent.click(trigger)
+    const input = await screen.findByLabelText(/switch or add user/i)
+    fireEvent.change(input, { target: { value: toUserId } })
+    fireEvent.click(screen.getByRole('button', { name: /^Switch$/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: new RegExp(toUserId, 'i') }))
+        .toBeTruthy()
+    })
+  }
+
+  it('drops the rule-created banner when the user changes', async () => {
+    render(<App />)
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Workspace trader-1/i }),
+      ).toBeTruthy()
+    })
+
+    await switchWorkspace('qa-ui-1')
+
+    fireEvent.click(screen.getByRole('button', { name: /Rule Builder/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Daily Trend/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Create rule/i }))
+
+    await waitFor(() => {
+      expect(screen.getByText(/Rule created:/)).toBeTruthy()
+    })
+    expect(
+      fetchMock.mock.calls.some(
+        (c) =>
+          requestMethod(c[0] as RequestInfo, c[1] as RequestInit) === 'POST' &&
+          requestUrl(c[0] as RequestInfo).includes('/users/qa-ui-1/rules'),
+      ),
+    ).toBe(true)
+
+    await switchWorkspace('trader-1')
+    expect(screen.queryByText(/Rule created:/)).toBeNull()
+    expect(screen.queryByText('rule-created-by-qa')).toBeNull()
   })
 })

@@ -48,7 +48,7 @@ func NewHarnessAt(t testing.TB, dbPath string) *Harness {
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}
-	return newHarnessWithDB(t, db)
+	return newHarnessWithDB(t, db, true)
 }
 
 func ReopenHarnessAt(t testing.TB, dbPath string) *Harness {
@@ -57,10 +57,10 @@ func ReopenHarnessAt(t testing.TB, dbPath string) *Harness {
 	if err != nil {
 		t.Fatalf("reopen db: %v", err)
 	}
-	return newHarnessWithDB(t, db)
+	return newHarnessWithDB(t, db, true)
 }
 
-func newHarnessWithDB(t testing.TB, db *storage.DB) *Harness {
+func newHarnessWithDB(t testing.TB, db *storage.DB, withMarket bool) *Harness {
 	t.Helper()
 	cfg := config.Config{}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -69,7 +69,7 @@ func newHarnessWithDB(t testing.TB, db *storage.DB) *Harness {
 
 	ruleSvc := rulesvc.New(ruleRepo)
 	fixturePath := filepath.Join("..", "..", "evals", "public_candles.json")
-	if fx, err := twelvedata.NewFixtureClient(fixturePath); err == nil {
+	if fx, err := twelvedata.NewFixtureClient(fixturePath); withMarket && err == nil {
 		ref := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
 		ruleSvc.SetBacktest(fx, func() time.Time { return ref })
 	}
@@ -112,4 +112,15 @@ func (h *Harness) shutdown() {
 			_ = h.DB.Close()
 		}
 	})
+}
+
+// NewHarnessWithoutMarket mirrors `serve` started without TWELVEDATA_API_KEY:
+// no market client is wired into backtest.
+func NewHarnessWithoutMarket(t testing.TB) *Harness {
+	t.Helper()
+	db, err := storage.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	return newHarnessWithDB(t, db, false)
 }

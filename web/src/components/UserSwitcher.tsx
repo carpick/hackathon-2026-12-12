@@ -79,6 +79,10 @@ export function UserSwitcher(props: UserSwitcherProps) {
 
   const commitSwitch = useCallback(
     async (raw: string) => {
+      if (raw === '' || raw.trim() === '') {
+        setValidationError('User ID cannot be empty')
+        return
+      }
       const result = validateUserId(raw)
       if (!result.ok) {
         setValidationError(result.message)
@@ -135,6 +139,7 @@ export function UserSwitcher(props: UserSwitcherProps) {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
+        aria-label={`Workspace ${userId}`}
         onClick={toggleOpen}
       >
         <User className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden />

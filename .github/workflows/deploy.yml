@@ -53,25 +53,25 @@ jobs:
       - name: Roll out on VPS
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
+          host: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
+          username: ${{ vars.VPS_USER || secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          port: ${{ secrets.VPS_PORT || 22 }}
+          port: ${{ vars.VPS_PORT || secrets.VPS_PORT || 22 }}
           source: "docker-compose.yml,Caddyfile,.env.example"
-          target: ${{ secrets.VPS_DEPLOY_DIR || '/opt/hackathon-2026-12-12' }}
+          target: ${{ vars.VPS_DEPLOY_DIR || secrets.VPS_DEPLOY_DIR || '/opt/hackathon-2026-12-12' }}
 
       - name: SSH deploy and smoke test
         uses: appleboy/ssh-action@v1.2.0
         env:
           TAG: ${{ env.TAG }}
-          DEPLOY_DIR: ${{ secrets.VPS_DEPLOY_DIR || '/opt/hackathon-2026-12-12' }}
+          DEPLOY_DIR: ${{ vars.VPS_DEPLOY_DIR || secrets.VPS_DEPLOY_DIR || '/opt/hackathon-2026-12-12' }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GHCR_TOKEN || github.token }}
         with:
-          host: ${{ secrets.VPS_HOST }}
-          username: ${{ secrets.VPS_USER }}
+          host: ${{ vars.VPS_HOST || secrets.VPS_HOST }}
+          username: ${{ vars.VPS_USER || secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
-          port: ${{ secrets.VPS_PORT || 22 }}
+          port: ${{ vars.VPS_PORT || secrets.VPS_PORT || 22 }}
           envs: TAG,DEPLOY_DIR,GHCR_USER,GHCR_TOKEN
           script: |
             set -euo pipefail

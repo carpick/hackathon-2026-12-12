@@ -31,6 +31,7 @@ export default function App() {
   const [userId, setUserId] = useState(loadUserIdSync)
   const [tab, setTab] = useState<Tab>('dashboard')
   const [rulesRefreshToken, setRulesRefreshToken] = useState(0)
+  // The "Rule created" banner belongs to the user the rule was created for.
   const [createdRule, setCreatedRule] = useState<{
     userId: string
     ruleId: string

@@ -152,6 +152,7 @@ func (w *Worker) session(backoff *time.Duration) error {
 				readErr <- err
 				return
 			}
+			recv := time.Now()
 			var msg map[string]any
 			if err := json.Unmarshal(data, &msg); err != nil {
 				continue
@@ -172,6 +173,7 @@ func (w *Worker) session(backoff *time.Duration) error {
 			if err != nil {
 				continue
 			}
+			ts = refineFeedTimestamp(ts, recv)
 			w.stream.ProcessLiveTick(stream.Tick{Symbol: symbol, Price: price, Timestamp: ts})
 		}
 	}()

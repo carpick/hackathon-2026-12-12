@@ -117,10 +117,11 @@ func (c *Client) DailySeries(ctx context.Context, symbol string, outputsize int,
 	params.Set("outputsize", strconv.Itoa(outputsize))
 	params.Set("apikey", c.apiKey)
 	if lastClosed != "" {
-		params.Set("end_date", lastClosed)
+		params.Set("end_date", dailyEndDate(lastClosed))
 	}
 
-	key := cacheKey("time_series", symbol, "1day", lastClosed, outputsize)
+	// "v2": entries cached before the end_date fix lack the lastClosed bar.
+	key := cacheKey("time_series", symbol, "1day", lastClosed, outputsize) + "|v2"
 	raw, err := c.getCached(ctx, key, func() ([]byte, error) {
 		return c.doRequest(ctx, "/time_series", params, 1)
 	})
@@ -380,6 +381,15 @@ func parseTimeSeries(raw []byte, lastClosed string) ([]indicators.Candle, error)
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// dailyEndDate makes end_date cover the whole lastClosed day. Twelve Data
+// treats a date-only end_date as exclusive for US equities (end_date=2026-12-11
+// returns bars up to 2026-12-10), which shifted every stock backtest window one
+// session into the past. Bars after lastClosed are still dropped by
+// parseTimeSeries.
+func dailyEndDate(lastClosed string) string {
+	return lastClosed + " 23:59:59"
 }
 
 func cacheKey(endpoint, symbol, interval, lastClosed string, outputsize int) string {

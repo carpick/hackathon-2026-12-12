@@ -140,18 +140,22 @@ export function BacktestDrawer(props: {
           )}
 
           {state.kind === 'done' && count === 0 && (
-            <p className="text-sm text-zinc-400">
-              0 triggers in last {state.days} trading days
-            </p>
+            <>
+              <p className="text-sm text-zinc-400">
+                0 triggers in last {state.days} trading days
+              </p>
+              <BacktestDataHint className="mt-3" />
+            </>
           )}
 
           {state.kind === 'done' && count !== undefined && count > 0 && (
             <>
-              <p className="mb-3 text-sm text-zinc-300">
+              <p className="mb-2 text-sm text-zinc-300">
                 <span className="font-semibold text-zinc-100">{count}</span>{' '}
                 trigger{count === 1 ? '' : 's'} in last {state.days} trading
                 days
               </p>
+              <BacktestDataHint className="mb-3" />
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[280px] text-left text-sm">
                   <thead>
@@ -185,10 +189,13 @@ export function BacktestDrawer(props: {
           )}
 
           {state.kind === 'idle' && (
-            <p className="text-sm text-zinc-500">
-              Choose a window and click Run backtest. Results are not fetched
-              automatically.
-            </p>
+            <>
+              <p className="text-sm text-zinc-500">
+                Choose a window and click Run backtest. Results are not fetched
+                automatically.
+              </p>
+              <BacktestDataHint className="mt-3" />
+            </>
           )}
 
           {loading && (
@@ -200,6 +207,19 @@ export function BacktestDrawer(props: {
         </div>
       </div>
     </div>
+  )
+}
+
+function BacktestDataHint(props: { className?: string }) {
+  return (
+    <p
+      className={`text-xs leading-relaxed text-zinc-500 ${props.className ?? ''}`}
+    >
+      Backtests replay historical <strong className="font-medium text-zinc-400">daily OHLCV</strong>{' '}
+      candles (end-of-day bars), not live stream ticks. Stream and price rules
+      are evaluated on daily data here, so zero triggers can be normal for tight
+      conditions.
+    </p>
   )
 }
 

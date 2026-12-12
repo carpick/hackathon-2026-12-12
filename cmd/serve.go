@@ -61,6 +61,8 @@ func init() {
 					twelvedata.WithCache(cacheRepo.Get, cacheRepo.Put),
 					twelvedata.NewsPath(cfg.TwelveDataNewsPath),
 				)
+			} else {
+				log.Warn("TWELVEDATA_API_KEY is not set: live stream, daily scheduler and backtest are disabled (backtest returns 503)")
 			}
 
 			streamSvc := stream.NewService(log, stateRepo, alertRepo, ruleRepo)
