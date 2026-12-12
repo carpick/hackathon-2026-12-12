@@ -1,7 +1,8 @@
-import { Activity, Bell, LayoutDashboard, Wrench } from 'lucide-react'
+import { Activity, LayoutDashboard, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api } from './api/client.ts'
 import { USER_ID_STORAGE_KEY } from './config.ts'
+import { Dashboard } from './features/dashboard/Dashboard.tsx'
 import { RuleBuilder } from './features/builder/RuleBuilder.tsx'
 
 type HealthState = 'loading' | 'ok' | 'error'
@@ -22,6 +23,8 @@ export default function App() {
   const [health, setHealth] = useState<HealthState>('loading')
   const [userId, setUserId] = useState(loadUserId)
   const [tab, setTab] = useState<Tab>('dashboard')
+  const [rulesRefreshToken, setRulesRefreshToken] = useState(0)
+  const [createdRuleId, setCreatedRuleId] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -48,6 +51,12 @@ export default function App() {
     }
   }, [])
 
+  const onRuleCreated = useCallback((ruleId: string) => {
+    setRulesRefreshToken((t) => t + 1)
+    setCreatedRuleId(ruleId)
+    setTab('dashboard')
+  }, [])
+
   const healthDot =
     health === 'ok'
       ? 'bg-emerald-500'
@@ -56,7 +65,7 @@ export default function App() {
         : 'bg-amber-400 animate-pulse'
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex min-h-screen min-w-0 flex-col overflow-x-hidden">
       <header className="border-b border-zinc-800 bg-zinc-900/80 backdrop-blur">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3">
           <div className="flex items-center gap-3">
@@ -72,7 +81,7 @@ export default function App() {
             <label className="flex items-center gap-2 text-sm text-zinc-400">
               <span>User</span>
               <input
-                className="w-40 rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-100 outline-none ring-emerald-500/40 focus:ring-2"
+                className="w-40 max-w-full rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-100 outline-none ring-emerald-500/40 focus:ring-2"
                 value={userId}
                 onChange={(e) => onUserIdChange(e.target.value)}
                 spellCheck={false}
@@ -111,16 +120,18 @@ export default function App() {
         </nav>
       </header>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
+      <main className="mx-auto w-full max-w-6xl min-w-0 flex-1 px-4 py-8">
         {tab === 'dashboard' ? (
-          <Placeholder
-            icon={<Bell className="h-10 w-10 text-zinc-600" />}
-            title="Dashboard &amp; Alerts"
-            description="Live alerts for your rules will appear here (issue #2). Polling uses /users/{user_id}/alerts with a since timestamp."
-            userHint={userId}
+          <Dashboard
+            key={userId}
+            userId={userId}
+            onOpenBuilder={() => setTab('rules')}
+            rulesRefreshToken={rulesRefreshToken}
+            createdRuleId={createdRuleId}
+            onDismissCreatedRule={() => setCreatedRuleId(null)}
           />
         ) : (
-          <RuleBuilder userId={userId} />
+          <RuleBuilder userId={userId} onRuleCreated={onRuleCreated} />
         )}
       </main>
 
@@ -153,28 +164,5 @@ function NavButton(props: {
       {props.icon}
       {props.label}
     </button>
-  )
-}
-
-function Placeholder(props: {
-  icon: ReactNode
-  title: string
-  description: string
-  userHint: string
-}) {
-  return (
-    <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-8 text-center">
-      <div className="mb-4 flex justify-center">{props.icon}</div>
-      <h2 className="text-lg font-semibold text-zinc-100">{props.title}</h2>
-      <p className="mx-auto mt-2 max-w-xl text-sm leading-relaxed text-zinc-400">
-        {props.description}
-      </p>
-      <p className="mt-4 text-xs text-zinc-500">
-        Active user:{' '}
-        <code className="rounded bg-zinc-950 px-1 py-0.5 text-zinc-300">
-          {props.userHint}
-        </code>
-      </p>
-    </section>
   )
 }

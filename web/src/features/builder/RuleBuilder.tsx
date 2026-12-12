@@ -20,7 +20,10 @@ type SubmitState =
   | { kind: 'success'; ruleId: string }
   | { kind: 'error'; message: string }
 
-export function RuleBuilder(props: { userId: string }) {
+export function RuleBuilder(props: {
+  userId: string
+  onRuleCreated?: (ruleId: string) => void
+}) {
   const [name, setName] = useState('')
   const [symbols, setSymbols] = useState<string[]>(['EUR/USD'])
   const [condition, setCondition] = useState<Condition>(() =>
@@ -84,6 +87,7 @@ export function RuleBuilder(props: { userId: string }) {
       const client = createApiClient()
       const res = await client.createRule(props.userId, body)
       setSubmit({ kind: 'success', ruleId: res.rule_id })
+      props.onRuleCreated?.(res.rule_id)
     } catch (e) {
       if (e instanceof ApiError) {
         setSubmit({ kind: 'error', message: e.body.error })
@@ -102,18 +106,14 @@ export function RuleBuilder(props: { userId: string }) {
           <h2 className="text-lg font-semibold text-zinc-100">Trader presets</h2>
           <span
             className={`rounded-full px-3 py-1 text-xs font-semibold uppercase tracking-wide ${
-              mode === 'stream'
-                ? 'bg-sky-950 text-sky-300 ring-1 ring-sky-800'
-                : mode === 'news'
-                  ? 'bg-amber-950 text-amber-300 ring-1 ring-amber-800'
+              mode === 'news'
+                ? 'bg-rose-950 text-rose-300 ring-1 ring-rose-800'
+                : mode === 'stream'
+                  ? 'bg-sky-950 text-sky-300 ring-1 ring-sky-800'
                   : 'bg-violet-950 text-violet-300 ring-1 ring-violet-800'
             }`}
           >
-            {mode === 'stream'
-              ? 'Stream'
-              : mode === 'news'
-                ? 'News'
-                : 'Daily'}{' '}
+            {mode === 'news' ? 'News' : mode === 'stream' ? 'Stream' : 'Daily'}{' '}
             mode
           </span>
         </div>
@@ -196,6 +196,7 @@ export function RuleBuilder(props: { userId: string }) {
             <code className="rounded bg-zinc-900 px-1 font-mono text-emerald-200">
               {submit.ruleId}
             </code>
+            . Opening Dashboard…
           </p>
         )}
         {submit.kind === 'error' && (
