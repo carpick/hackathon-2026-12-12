@@ -83,7 +83,6 @@ func TestEvalTicksOutOfOrderNoSideEffects(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, h.Server.URL+"/eval/ticks", strings.NewReader(
 		`{"ticks":[{"symbol":"EVAL:Y","price":2,"timestamp":"2026-12-12T11:00:00.000Z"}]}`,
 	))
-	req.Header.Set("Authorization", "Bearer "+h.EvalTok)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -134,7 +133,6 @@ func TestEvalTicksMissingPriceRejected(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, h.Server.URL+"/eval/ticks", strings.NewReader(
 		`{"ticks":[{"symbol":"EVAL:P","timestamp":"2026-12-12T16:00:00.000Z"}]}`,
 	))
-	req.Header.Set("Authorization", "Bearer "+h.EvalTok)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -259,7 +257,6 @@ func postTicks(t testing.TB, h *testutil.Harness, body string) {
 		body = `{"ticks":` + body + `}`
 	}
 	req, _ := http.NewRequest(http.MethodPost, h.Server.URL+"/eval/ticks", strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+h.EvalTok)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

@@ -16,11 +16,14 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status]
+                required: [status, version]
                 properties:
                   status:
                     type: string
                     const: ok
+                  version:
+                    type: string
+                    description: Build version (APP_VERSION / Git tag)
   /openapi.yaml:
     get:
       summary: OpenAPI specification
@@ -147,9 +150,7 @@ paths:
           $ref: "#/components/responses/Error"
   /eval/ticks:
     post:
-      summary: Inject evaluation ticks (Bearer auth)
-      security:
-        - bearerAuth: []
+      summary: Inject evaluation ticks (same pipeline as WebSocket)
       requestBody:
         required: true
         content:
@@ -184,13 +185,7 @@ paths:
                     type: integer
         "400":
           $ref: "#/components/responses/Error"
-        "401":
-          $ref: "#/components/responses/Error"
 components:
-  securitySchemes:
-    bearerAuth:
-      type: http
-      scheme: bearer
   parameters:
     user_id:
       name: user_id

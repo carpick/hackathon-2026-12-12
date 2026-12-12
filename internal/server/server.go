@@ -14,6 +14,7 @@ import (
 	rulectl "github.com/carpick/hackathon-2026-12-12/app/rule/controller"
 	streamctrl "github.com/carpick/hackathon-2026-12-12/app/stream/controller"
 	"github.com/carpick/hackathon-2026-12-12/internal/config"
+	"github.com/carpick/hackathon-2026-12-12/internal/version"
 	"github.com/carpick/hackathon-2026-12-12/web"
 	"github.com/gin-gonic/gin"
 )
@@ -31,10 +32,9 @@ func NewRouter(cfg config.Config, log *slog.Logger, deps Deps) *gin.Engine {
 	router.Use(RequestID())
 	router.Use(SlogLogger(log))
 	router.Use(CORS())
-	router.Use(BearerAuth(cfg.EvalToken))
 
 	router.GET("/healthz", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "version": version.Version})
 	})
 	router.GET("/openapi.yaml", func(c *gin.Context) {
 		c.Data(http.StatusOK, "application/yaml", api.OpenAPISpec)

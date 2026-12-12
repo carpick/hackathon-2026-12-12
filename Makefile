@@ -8,8 +8,9 @@ endif
 PORT ?= 8080
 DB_PATH ?= ./data/alerts.db
 LOG_LEVEL ?= info
+APP_VERSION ?= dev
 
-export PORT DB_PATH LOG_LEVEL
+export PORT DB_PATH LOG_LEVEL APP_VERSION
 
 .PHONY: help dev start docker-up docker-down check fmt vet lint test build run web-install web-check go-check
 
@@ -73,9 +74,9 @@ lint: ## Run golangci-lint
 test: ## Run Go tests with race detector
 	go test -race ./...
 
-build: ## Build Go binary to bin/alert-engine
+build: ## Build Go binary to bin/alert-engine (APP_VERSION via -ldflags)
 	mkdir -p bin
-	go build -o bin/alert-engine .
+	go build -ldflags "-s -w -X github.com/carpick/hackathon-2026-12-12/internal/version.Version=$(APP_VERSION)" -o bin/alert-engine .
 
 run: ## Run Go API server (go run . serve)
 	go run . serve
