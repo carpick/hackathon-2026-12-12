@@ -111,6 +111,11 @@ func (r *Repository) CommitBatch(ctx context.Context, tx *sql.Tx, batch PersistB
 	return nil
 }
 
+func (r *Repository) DeleteRuleStatesByRuleID(ctx context.Context, ruleID string) error {
+	_, err := r.writer.ExecContext(ctx, `DELETE FROM rule_states WHERE rule_id = ?`, ruleID)
+	return err
+}
+
 func (r *Repository) WithTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	tx, err := r.writer.BeginTx(ctx, nil)
 	if err != nil {

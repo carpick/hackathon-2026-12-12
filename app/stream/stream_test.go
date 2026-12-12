@@ -128,6 +128,41 @@ func TestTriggeredDetectedFormat(t *testing.T) {
 	}
 }
 
+func TestEvalTicksMissingPriceRejected(t *testing.T) {
+	h := testutil.NewHarness(t)
+	postRule(t, h, "u", `{"name":"r","symbols":["EVAL:P"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`)
+	req, _ := http.NewRequest(http.MethodPost, h.Server.URL+"/eval/ticks", strings.NewReader(
+		`{"ticks":[{"symbol":"EVAL:P","timestamp":"2026-12-12T16:00:00.000Z"}]}`,
+	))
+	req.Header.Set("Authorization", "Bearer "+h.EvalTok)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status %d body %s", resp.StatusCode, b)
+	}
+}
+
+func TestRuleDeleteCleansRuleStates(t *testing.T) {
+	h := testutil.NewHarness(t)
+	body := `{"name":"r","symbols":["EVAL:DEL"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`
+	ruleID := postRule(t, h, "u", body)
+	postTicks(t, h, `[{"symbol":"EVAL:DEL","price":1,"timestamp":"2026-12-12T16:00:00.000Z"}]`)
+	deleteRule(t, h, "u", ruleID)
+	var n int
+	err := h.DB.Reader.QueryRow(`SELECT COUNT(*) FROM rule_states WHERE rule_id = ?`, ruleID).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("rule_states rows %d want 0", n)
+	}
+}
+
 func TestRuleDeleteStopsAlerts(t *testing.T) {
 	h := testutil.NewHarness(t)
 	body := `{"name":"r","symbols":["EVAL:D"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":-100}}}`

@@ -31,9 +31,15 @@ type ruleKey struct {
 }
 
 type tickResult struct {
+	symbol       string
 	symbolUpdate *streamrepo.SymbolState
 	ruleUpdates  []streamrepo.RuleState
 	alerts       []alertrepo.Alert
+}
+
+type shardSnapshot struct {
+	symbols     map[string]symbolMem
+	ruleMatched map[ruleKey]bool
 }
 
 type shard struct {
@@ -82,6 +88,59 @@ func (s *shard) processSync(tick Tick, idx *RuleIndex, now time.Time) tickResult
 	return <-resp
 }
 
+func (s *shard) snapshot() shardSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap := shardSnapshot{
+		symbols:     make(map[string]symbolMem, len(s.symbols)),
+		ruleMatched: make(map[ruleKey]bool, len(s.ruleMatched)),
+	}
+	for sym, mem := range s.symbols {
+		if mem != nil {
+			prev := engine.EvalContext{}
+			for k, v := range mem.prevSnap {
+				prev[k] = v
+			}
+			snap.symbols[sym] = symbolMem{
+				hasState: mem.hasState, lastTickTS: mem.lastTickTS, prevSnap: prev,
+			}
+		}
+	}
+	for k, v := range s.ruleMatched {
+		snap.ruleMatched[k] = v
+	}
+	return snap
+}
+
+func (s *shard) restore(snap shardSnapshot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.symbols = make(map[string]*symbolMem, len(snap.symbols))
+	for sym, mem := range snap.symbols {
+		prev := engine.EvalContext{}
+		for k, v := range mem.prevSnap {
+			prev[k] = v
+		}
+		s.symbols[sym] = &symbolMem{
+			hasState: mem.hasState, lastTickTS: mem.lastTickTS, prevSnap: prev,
+		}
+	}
+	s.ruleMatched = make(map[ruleKey]bool, len(snap.ruleMatched))
+	for k, v := range snap.ruleMatched {
+		s.ruleMatched[k] = v
+	}
+}
+
+func (s *shard) removeRule(ruleID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.ruleMatched {
+		if k.ruleID == ruleID {
+			delete(s.ruleMatched, k)
+		}
+	}
+}
+
 func (s *shard) loadSymbol(sym string, lastTS string, snap engine.EvalContext) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -108,7 +167,10 @@ func (s *shard) lastTickTS(symbol string) (string, bool) {
 func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time) tickResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.evaluateAndApplyLocked(tick, idx, now)
+}
 
+func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time) tickResult {
 	mem := s.symbols[tick.Symbol]
 	if mem == nil {
 		mem = &symbolMem{}
@@ -169,7 +231,7 @@ func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time) tickResult {
 		Snapshot:   snapshotJSON(cur),
 		UpdatedAt:  nowStr,
 	}
-	return tickResult{symbolUpdate: su, ruleUpdates: ruleUpdates, alerts: alerts}
+	return tickResult{symbol: tick.Symbol, symbolUpdate: su, ruleUpdates: ruleUpdates, alerts: alerts}
 }
 
 func snapshotJSON(ctx engine.EvalContext) json.RawMessage {

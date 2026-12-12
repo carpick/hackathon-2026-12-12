@@ -55,7 +55,7 @@ func init() {
 			defer wsWorker.Stop()
 
 			deps := server.Deps{
-				Rule:   rulectl.New(rulesvc.New(ruleRepo), ruleRepo, streamSvc),
+				Rule:   rulectl.New(log, rulesvc.New(ruleRepo), ruleRepo, streamSvc),
 				Alert:  alertctrl.New(alertsvc.New(alertRepo)),
 				Stream: streamctrl.New(streamSvc),
 			}
