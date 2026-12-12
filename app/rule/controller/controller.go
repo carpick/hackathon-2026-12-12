@@ -2,19 +2,25 @@ package controller
 
 import (
 	"io"
+	"log/slog"
 	"net/http"
 
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
+	"github.com/carpick/hackathon-2026-12-12/app/rule/repository"
 	"github.com/carpick/hackathon-2026-12-12/app/rule/service"
+	"github.com/carpick/hackathon-2026-12-12/app/stream"
 	"github.com/gin-gonic/gin"
 )
 
 type Controller struct {
-	svc *service.Service
+	log    *slog.Logger
+	svc    *service.Service
+	stream *stream.Service
+	repo   *repository.Repository
 }
 
-func New(svc *service.Service) *Controller {
-	return &Controller{svc: svc}
+func New(log *slog.Logger, svc *service.Service, repo *repository.Repository, streamSvc *stream.Service) *Controller {
+	return &Controller{log: log, svc: svc, repo: repo, stream: streamSvc}
 }
 
 func (c *Controller) Create(ctx *gin.Context) {
@@ -28,6 +34,19 @@ func (c *Controller) Create(ctx *gin.Context) {
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if c.stream != nil && c.repo != nil {
+		rule, err := c.repo.GetByID(ctx.Request.Context(), ruleID)
+		if err != nil {
+			c.log.Error("stream index: load created rule", "err", err, "rule_id", ruleID)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
+		if err := c.stream.OnRuleCreated(ctx.Request.Context(), rule); err != nil {
+			c.log.Error("stream index: on create", "err", err, "rule_id", ruleID)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
 	}
 	ctx.JSON(http.StatusCreated, gin.H{"rule_id": ruleID})
 }
@@ -52,6 +71,13 @@ func (c *Controller) Delete(ctx *gin.Context) {
 		}
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
+	}
+	if c.stream != nil {
+		if err := c.stream.OnRuleDeleted(ctx.Request.Context(), ruleID); err != nil {
+			c.log.Error("stream index: on delete", "err", err, "rule_id", ruleID)
+			ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+			return
+		}
 	}
 	ctx.Status(http.StatusNoContent)
 }

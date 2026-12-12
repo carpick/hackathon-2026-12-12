@@ -27,11 +27,7 @@ export type Operator =
 export type IndicatorOperand = {
   name: string
   interval: Interval
-  time_period?: number
-  fast_period?: number
-  slow_period?: number
-  signal_period?: number
-  sd?: number
+  time_period: number
   output?: IndicatorOutput
 }
 

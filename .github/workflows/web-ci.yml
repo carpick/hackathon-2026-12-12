@@ -28,3 +28,5 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Verify committed dist matches build
+        run: git diff --exit-code -- dist

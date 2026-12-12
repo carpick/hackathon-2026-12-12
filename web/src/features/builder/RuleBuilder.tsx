@@ -5,6 +5,7 @@ import { createApiClient } from '../../api/client.ts'
 import type { Condition, CreateRuleRequest } from '../../api/types.ts'
 import {
   computeRuleMode,
+  findInvalidIndicator,
   hasMixedIntervals,
 } from '../../domain/rules.ts'
 import { ensureRootGroup } from './ast.ts'
@@ -33,6 +34,12 @@ export function RuleBuilder(props: {
     }),
   )
   const [submit, setSubmit] = useState<SubmitState>({ kind: 'idle' })
+  const [visualRevision, setVisualRevision] = useState(0)
+
+  const onConditionFromVisual = useCallback((next: Condition) => {
+    setCondition(next)
+    setVisualRevision((v) => v + 1)
+  }, [])
 
   const mode = useMemo(() => computeRuleMode(condition), [condition])
   const mixed = useMemo(() => hasMixedIntervals(condition), [condition])
@@ -43,6 +50,7 @@ export function RuleBuilder(props: {
     setName(preset.name)
     setSymbols(preset.symbols)
     setCondition(ensureRootGroup(preset.condition))
+    setVisualRevision((v) => v + 1)
     setSubmit({ kind: 'idle' })
   }, [])
 
@@ -61,6 +69,11 @@ export function RuleBuilder(props: {
     }
     if (symbols.length === 0) {
       setSubmit({ kind: 'error', message: 'Add at least one symbol.' })
+      return
+    }
+    const indicatorErr = findInvalidIndicator(condition)
+    if (indicatorErr) {
+      setSubmit({ kind: 'error', message: indicatorErr })
       return
     }
 
@@ -153,9 +166,13 @@ export function RuleBuilder(props: {
         <h3 className="mb-4 text-sm font-semibold text-zinc-200">
           Condition tree
         </h3>
-        <ConditionTree root={condition} onChange={setCondition} />
+        <ConditionTree root={condition} onChange={onConditionFromVisual} />
         <div className="mt-4">
-          <JsonPanel condition={condition} onApply={setCondition} />
+          <JsonPanel
+            condition={condition}
+            visualRevision={visualRevision}
+            onApply={(c) => setCondition(ensureRootGroup(c))}
+          />
         </div>
       </section>
 

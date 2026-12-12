@@ -3,8 +3,10 @@ import {
   addChildComparison,
   addChildGroup,
   defaultComparison,
+  defaultNews,
   ensureRootGroup,
   getNodeAtPath,
+  groupChildren,
   removeChild,
   setGroupLogic,
   updateComparisonAt,
@@ -22,6 +24,15 @@ describe('ast mutations', () => {
     tree = removeChild(tree, [], 0)
     const root1 = getNodeAtPath(tree, [])
     expect('all' in root1 && root1.all).toHaveLength(2)
+  })
+
+  it('ensureRootGroup wraps comparison and news leaves', () => {
+    const cmp = defaultComparison()
+    const wrapped = ensureRootGroup(cmp)
+    expect(groupChildren(wrapped)?.[0]).toEqual(cmp)
+    const news = defaultNews()
+    const wrappedNews = ensureRootGroup(news)
+    expect(groupChildren(wrappedNews)?.[0]).toEqual(news)
   })
 
   it('switches group logic and updates comparison operands', () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { asRfc3339UtcTimestamp } from './dates.ts'
 import { ApiError, createApiClient } from './client.ts'
 
 function jsonResponse(body: unknown, status: number): Response {
@@ -44,6 +45,28 @@ describe('createApiClient', () => {
     expect(fetchFn).toHaveBeenCalledWith('/users/u1/rules/r1', {
       method: 'DELETE',
     })
+  })
+
+  it('rejects createRule with invalid indicator params client-side', async () => {
+    const fetchFn = vi.fn()
+    const client = createApiClient({ fetchFn })
+    await expect(
+      client.createRule('u1', {
+        name: 'n',
+        symbols: ['EUR/USD'],
+        condition: {
+          left: {
+            indicator: { name: 'rsi', interval: '5min', time_period: 0 },
+          },
+          op: 'lt',
+          right: { value: 1 },
+        },
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'time_period must be greater than 0',
+    })
+    expect(fetchFn).not.toHaveBeenCalled()
   })
 
   it('parses ApiError from 400', async () => {
@@ -98,10 +121,24 @@ describe('createApiClient', () => {
       ),
     )
     const client = createApiClient({ fetchFn })
-    await client.listAlerts('u1', '2026-12-12T15:00:00.480Z')
+    await client.listAlerts(
+      'u1',
+      asRfc3339UtcTimestamp('2026-12-12T15:00:00.480Z'),
+    )
     expect(fetchFn).toHaveBeenCalledWith(
       '/users/u1/alerts?since=2026-12-12T15%3A00%3A00.480Z',
     )
+  })
+
+  it('checkHealth throws ApiError on non-JSON 200', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(
+      new Response('<html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      }),
+    )
+    const client = createApiClient({ fetchFn })
+    await expect(client.checkHealth()).rejects.toBeInstanceOf(ApiError)
   })
 
   it('runBacktest encodes days query', async () => {

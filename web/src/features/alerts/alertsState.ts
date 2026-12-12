@@ -1,3 +1,4 @@
+import { ALERTS_QUERY_EPOCH } from '../../api/dates.ts'
 import type { Alert, Rfc3339UtcTimestamp } from '../../api/types.ts'
 import type { RuleMode } from '../../domain/rules.ts'
 
@@ -43,6 +44,17 @@ export function latestDetectedAt(alerts: Alert[]): Rfc3339UtcTimestamp | undefin
     }
   }
   return newest.detected_at
+}
+
+/** Required API `since` for initial load vs incremental poll. */
+export function alertsSinceForQuery(
+  incremental: boolean,
+  alerts: Alert[],
+): Rfc3339UtcTimestamp {
+  if (incremental) {
+    return latestDetectedAt(alerts) ?? ALERTS_QUERY_EPOCH
+  }
+  return ALERTS_QUERY_EPOCH
 }
 
 export type TimeWindow = '1h' | '24h' | 'all'

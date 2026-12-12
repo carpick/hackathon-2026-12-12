@@ -4,7 +4,6 @@ import type {
   NewsCondition,
   Operand,
 } from './types.ts'
-import { indicatorForApi } from '../domain/indicators.ts'
 
 const INDICATOR_KEYS_ALLOWED = new Set([
   'name',
@@ -17,9 +16,7 @@ function serializeIndicator(ind: IndicatorOperand): Record<string, unknown> {
   const out: Record<string, unknown> = {
     name: ind.name,
     interval: ind.interval,
-  }
-  if (ind.time_period !== undefined) {
-    out.time_period = ind.time_period
+    time_period: ind.time_period,
   }
   if (ind.output !== undefined) {
     out.output = ind.output
@@ -38,7 +35,7 @@ export function serializeOperand(operand: Operand): Record<string, unknown> {
     return { field: operand.field }
   }
   if ('indicator' in operand) {
-    return { indicator: serializeIndicator(indicatorForApi(operand.indicator)) }
+    return { indicator: serializeIndicator(operand.indicator) }
   }
   const _exhaustive: never = operand
   return _exhaustive

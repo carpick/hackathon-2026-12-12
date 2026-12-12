@@ -1,22 +1,10 @@
 import type { Condition, Interval, Operand } from '../api/types.ts'
 import { serializeCondition } from '../api/serialize.ts'
+import { validateIndicatorParams } from './indicators.ts'
 
 const INTRADAY: ReadonlySet<Interval> = new Set(['1min', '5min', '1h'])
 
 export type RuleMode = 'daily' | 'stream' | 'news'
-
-function conditionHasNews(condition: Condition): boolean {
-  if ('news' in condition) {
-    return true
-  }
-  if ('all' in condition) {
-    return condition.all.some((c) => conditionHasNews(c))
-  }
-  if ('any' in condition) {
-    return condition.any.some((c) => conditionHasNews(c))
-  }
-  return false
-}
 
 function operandInterval(operand: Operand): Interval | undefined {
   if ('indicator' in operand) {
@@ -33,20 +21,60 @@ function operandIs1Day(operand: Operand): boolean {
   return operandInterval(operand) === '1day'
 }
 
+function isComparison(
+  c: Condition,
+): c is Condition & { left: Operand; right: Operand } {
+  return 'left' in c && 'op' in c && 'right' in c
+}
+
+function condHasNews(condition: Condition): boolean {
+  if ('news' in condition) return true
+  if ('all' in condition) {
+    return condition.all.some(condHasNews)
+  }
+  if ('any' in condition) {
+    return condition.any.some(condHasNews)
+  }
+  return false
+}
+
+function condHasDailyOperand(condition: Condition): boolean {
+  if (isComparison(condition)) {
+    return (
+      operandIs1Day(condition.left) || operandIs1Day(condition.right)
+    )
+  }
+  if ('all' in condition) {
+    return condition.all.some(condHasDailyOperand)
+  }
+  if ('any' in condition) {
+    return condition.any.some(condHasDailyOperand)
+  }
+  return false
+}
+
+function condHasField(condition: Condition): boolean {
+  if (isComparison(condition)) {
+    return (
+      operandIsField(condition.left) || operandIsField(condition.right)
+    )
+  }
+  if ('all' in condition) {
+    return condition.all.some(condHasField)
+  }
+  if ('any' in condition) {
+    return condition.any.some(condHasField)
+  }
+  return false
+}
+
+/** Mirrors backend `engine.ClassifyMode`. */
 export function computeRuleMode(condition: Condition): RuleMode {
-  const hasNews = conditionHasNews(condition)
-  const hasDailyOperand = walkCondition(condition, (c) => {
-    if (!('left' in c)) return false
-    return operandIs1Day(c.left) || operandIs1Day(c.right)
-  })
-  const hasField = walkCondition(condition, (c) => {
-    if (!('left' in c)) return false
-    return operandIsField(c.left) || operandIsField(c.right)
-  })
-  if (hasNews && !hasDailyOperand && !hasField) {
+  const hasNews = condHasNews(condition)
+  if (hasNews && !condHasDailyOperand(condition) && !condHasField(condition)) {
     return 'news'
   }
-  if (hasDailyOperand || hasField) {
+  if (condHasDailyOperand(condition) || condHasField(condition)) {
     return 'daily'
   }
   return 'stream'
@@ -54,7 +82,7 @@ export function computeRuleMode(condition: Condition): RuleMode {
 
 export function hasIntradayIndicator(condition: Condition): boolean {
   return walkCondition(condition, (c) => {
-    if (!('left' in c)) return false
+    if (!isComparison(c)) return false
     const left = operandInterval(c.left)
     const right = operandInterval(c.right)
     return (
@@ -75,6 +103,17 @@ export function hasMixedIntervals(condition: Condition): boolean {
   return saw1Day && sawIntra
 }
 
+export function findInvalidIndicator(condition: Condition): string | null {
+  let message: string | null = null
+  walkOperands(condition, (op) => {
+    if (message !== null) return
+    if ('indicator' in op) {
+      message = validateIndicatorParams(op.indicator)
+    }
+  })
+  return message
+}
+
 function walkCondition(
   condition: Condition,
   pred: (c: Condition) => boolean,
@@ -89,10 +128,7 @@ function walkCondition(
   return false
 }
 
-function walkOperands(
-  condition: Condition,
-  fn: (op: Operand) => void,
-): void {
+function walkOperands(condition: Condition, fn: (op: Operand) => void): void {
   if ('all' in condition) {
     condition.all.forEach((c) => walkOperands(c, fn))
     return
@@ -101,7 +137,7 @@ function walkOperands(
     condition.any.forEach((c) => walkOperands(c, fn))
     return
   }
-  if ('left' in condition && 'right' in condition) {
+  if (isComparison(condition)) {
     fn(condition.left)
     fn(condition.right)
   }

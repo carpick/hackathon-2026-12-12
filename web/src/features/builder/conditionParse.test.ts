@@ -20,6 +20,13 @@ describe('JSON two-way sync', () => {
     expect(bad.condition).toBeUndefined()
   })
 
+  it('rejects unsupported indicator fields', () => {
+    const result = parseConditionJson(
+      '{"left":{"indicator":{"name":"macd","interval":"5min","time_period":12,"fast_period":12}},"op":"gt","right":{"value":1}}',
+    )
+    expect(result.error).toMatch(/unknown field/)
+  })
+
   it('rejects mixed-shape condition AST', () => {
     const result = parseConditionJson(
       '{"all":[],"left":{"price":{}},"op":"gt","right":{"value":1}}',

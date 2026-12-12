@@ -9,7 +9,7 @@ import {
   detectionLatencyMs,
   filterAlertsByTimeWindow,
   formatLatencyBadge,
-  latestDetectedAt,
+  alertsSinceForQuery,
   mergeAlerts,
   showDetectionLatencyForRuleMode,
   type TimeWindow,
@@ -55,9 +55,10 @@ export function LiveAlertsFeed(props: {
       setError(null)
       try {
         const client = createApiClient()
-        const since = incremental
-          ? latestDetectedAt(alertsRef.current)
-          : undefined
+        const since = alertsSinceForQuery(
+          incremental,
+          alertsRef.current,
+        )
         const res = await client.listAlerts(props.userId, since)
         setAlerts((prev) =>
           incremental

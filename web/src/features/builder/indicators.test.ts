@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { indicatorForApi } from '../../domain/indicators.ts'
 import {
+  defaultIndicatorForName,
   indicatorOptionsForInterval,
   isAllowedStreamIndicatorName,
   validateIndicatorParams,
@@ -25,19 +26,13 @@ describe('indicator restrictions', () => {
     expect(opts).toContain('stoch')
   })
 
-  it('maps macd UI params to API time_period via slow_period', () => {
+  it('uses time_period directly for macd API payloads', () => {
     const api = indicatorForApi({
-      name: 'macd',
-      interval: '5min',
-      fast_period: 12,
-      slow_period: 26,
-      signal_period: 9,
-    })
-    expect(api).toEqual({
       name: 'macd',
       interval: '5min',
       time_period: 26,
     })
+    expect(api.time_period).toBe(26)
   })
 
   it('validates period constraints', () => {
@@ -48,5 +43,9 @@ describe('indicator restrictions', () => {
         time_period: 0,
       }),
     ).toContain('greater than 0')
+  })
+
+  it('sets bbands default period to 20', () => {
+    expect(defaultIndicatorForName('bbands', '5min').time_period).toBe(20)
   })
 })

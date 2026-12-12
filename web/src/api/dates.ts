@@ -41,3 +41,8 @@ export function asRfc3339UtcTimestamp(raw: string): Rfc3339UtcTimestamp {
 export function asCalendarDate(raw: string): CalendarDate {
   return raw as CalendarDate
 }
+
+/** Default `since` for alert list queries when no cursor exists yet. */
+export const ALERTS_QUERY_EPOCH: Rfc3339UtcTimestamp = asRfc3339UtcTimestamp(
+  '1970-01-01T00:00:00.000Z',
+)

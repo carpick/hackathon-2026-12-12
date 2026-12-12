@@ -12,14 +12,16 @@ import (
 	"github.com/carpick/hackathon-2026-12-12/api"
 	alertctrl "github.com/carpick/hackathon-2026-12-12/app/alert/controller"
 	rulectl "github.com/carpick/hackathon-2026-12-12/app/rule/controller"
+	streamctrl "github.com/carpick/hackathon-2026-12-12/app/stream/controller"
 	"github.com/carpick/hackathon-2026-12-12/internal/config"
 	"github.com/carpick/hackathon-2026-12-12/web"
 	"github.com/gin-gonic/gin"
 )
 
 type Deps struct {
-	Rule  *rulectl.Controller
-	Alert *alertctrl.Controller
+	Rule   *rulectl.Controller
+	Alert  *alertctrl.Controller
+	Stream *streamctrl.Controller
 }
 
 func NewRouter(cfg config.Config, log *slog.Logger, deps Deps) *gin.Engine {
@@ -49,7 +51,9 @@ func NewRouter(cfg config.Config, log *slog.Logger, deps Deps) *gin.Engine {
 	}
 
 	evalGroup := router.Group("/eval")
-	registerEval(evalGroup)
+	if deps.Stream != nil {
+		evalGroup.POST("/ticks", deps.Stream.PostTicks)
+	}
 
 	web.Register(router)
 	return router
