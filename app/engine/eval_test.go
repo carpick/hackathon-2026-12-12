@@ -1,0 +1,47 @@
+package engine
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestEvalCrossesNoPrev(t *testing.T) {
+	raw := []byte(`{"left":{"price":{}},"op":"crosses_above","right":{"value":1}}`)
+	cond, err := validateCondition("condition", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := EvalContext{"price": 2}
+	if Eval(cond, nil, cur) {
+		t.Fatal("expected false when prev is nil")
+	}
+}
+
+func TestEvalUndefinedOperand(t *testing.T) {
+	raw := []byte(`{"left":{"price":{}},"op":"gt","right":{"value":1}}`)
+	cond, err := validateCondition("condition", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Eval(cond, EvalContext{}, EvalContext{}) {
+		t.Fatal("undefined price should be false")
+	}
+}
+
+func TestEvalAllAny(t *testing.T) {
+	raw := []byte(`{"any":[{"left":{"value":1},"op":"gt","right":{"value":0}},{"left":{"value":0},"op":"gt","right":{"value":5}}]}`)
+	cond, err := validateCondition("condition", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !Eval(cond, nil, EvalContext{}) {
+		t.Fatal("any branch should succeed via value operand")
+	}
+}
+
+func TestOperandSingleKeyValidation(t *testing.T) {
+	_, err := validateCondition("condition", json.RawMessage(`{"left":{"price":{},"value":1},"op":"gt","right":{"value":1}}`))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}

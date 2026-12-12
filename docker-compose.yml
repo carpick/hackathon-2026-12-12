@@ -1,0 +1,15 @@
+services:
+  alert-engine:
+    build: .
+    restart: always
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      DB_PATH: /data/alerts.db
+      LOG_LEVEL: info
+    volumes:
+      - alert-data:/data
+
+volumes:
+  alert-data:

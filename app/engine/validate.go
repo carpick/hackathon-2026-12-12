@@ -1,0 +1,290 @@
+package engine
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"strings"
+)
+
+type CreateRuleInput struct {
+	Name      string          `json:"name"`
+	Symbols   []string        `json:"symbols"`
+	Condition json.RawMessage `json:"condition"`
+}
+
+func ValidateCreateRule(raw []byte) (CreateRuleInput, Condition, string, error) {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	var in CreateRuleInput
+	if err := dec.Decode(&in); err != nil {
+		return CreateRuleInput{}, Condition{}, "", fmt.Errorf("invalid JSON: %v", err)
+	}
+	if err := validateSymbols(in.Symbols); err != nil {
+		return CreateRuleInput{}, Condition{}, "", err
+	}
+	cond, err := validateCondition("condition", in.Condition)
+	if err != nil {
+		return CreateRuleInput{}, Condition{}, "", err
+	}
+	if err := validateIntervalMix(cond); err != nil {
+		return CreateRuleInput{}, Condition{}, "", err
+	}
+	mode := ClassifyMode(cond)
+	return in, cond, mode, nil
+}
+
+func validateSymbols(symbols []string) error {
+	if len(symbols) == 0 {
+		return fmt.Errorf("symbols: must not be empty")
+	}
+	for i, s := range symbols {
+		if strings.TrimSpace(s) == "" {
+			return fmt.Errorf("symbols[%d]: must not be empty", i)
+		}
+	}
+	return nil
+}
+
+func validateCondition(path string, raw json.RawMessage) (Condition, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return Condition{}, fmt.Errorf("%s: invalid condition: %v", path, err)
+	}
+	if len(m) == 0 {
+		return Condition{}, fmt.Errorf("%s: condition must not be empty", path)
+	}
+
+	if allRaw, ok := m["all"]; ok {
+		if len(m) != 1 {
+			return Condition{}, fmt.Errorf("%s: condition must have exactly one shape (all, any, comparison, or news)", path)
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(allRaw, &items); err != nil {
+			return Condition{}, fmt.Errorf("%s.all: must be an array", path)
+		}
+		if len(items) == 0 {
+			return Condition{}, fmt.Errorf("%s.all: must not be empty", path)
+		}
+		var out Condition
+		out.All = make([]Condition, 0, len(items))
+		for i, item := range items {
+			child, err := validateCondition(fmt.Sprintf("%s.all[%d]", path, i), item)
+			if err != nil {
+				return Condition{}, err
+			}
+			out.All = append(out.All, child)
+		}
+		return out, nil
+	}
+
+	if anyRaw, ok := m["any"]; ok {
+		if len(m) != 1 {
+			return Condition{}, fmt.Errorf("%s: condition must have exactly one shape (all, any, comparison, or news)", path)
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(anyRaw, &items); err != nil {
+			return Condition{}, fmt.Errorf("%s.any: must be an array", path)
+		}
+		if len(items) == 0 {
+			return Condition{}, fmt.Errorf("%s.any: must not be empty", path)
+		}
+		var out Condition
+		out.Any = make([]Condition, 0, len(items))
+		for i, item := range items {
+			child, err := validateCondition(fmt.Sprintf("%s.any[%d]", path, i), item)
+			if err != nil {
+				return Condition{}, err
+			}
+			out.Any = append(out.Any, child)
+		}
+		return out, nil
+	}
+
+	if _, ok := m["left"]; ok {
+		return validateComparison(path, raw, m)
+	}
+
+	if newsRaw, ok := m["news"]; ok {
+		if len(m) != 1 {
+			return Condition{}, fmt.Errorf("%s: condition must have exactly one shape (all, any, comparison, or news)", path)
+		}
+		var news NewsCondition
+		if string(newsRaw) != "null" {
+			if err := json.Unmarshal(newsRaw, &news); err != nil {
+				return Condition{}, fmt.Errorf("%s.news: invalid news condition", path)
+			}
+			if err := disallowUnknown(newsRaw, map[string]struct{}{"contains": {}}); err != nil {
+				return Condition{}, fmt.Errorf("%s.news: %v", path, err)
+			}
+		}
+		return Condition{News: &news}, nil
+	}
+
+	return Condition{}, fmt.Errorf("%s: condition must have exactly one shape (all, any, comparison, or news)", path)
+}
+
+func validateComparison(path string, raw json.RawMessage, m map[string]json.RawMessage) (Condition, error) {
+	allowed := map[string]struct{}{
+		"left": {}, "op": {}, "right": {},
+	}
+	if err := disallowUnknown(raw, allowed); err != nil {
+		return Condition{}, fmt.Errorf("%s: %v", path, err)
+	}
+	var cmp struct {
+		Left  json.RawMessage `json:"left"`
+		Op    string          `json:"op"`
+		Right json.RawMessage `json:"right"`
+	}
+	if err := json.Unmarshal(raw, &cmp); err != nil {
+		return Condition{}, fmt.Errorf("%s: invalid comparison", path)
+	}
+	if len(cmp.Left) == 0 {
+		return Condition{}, fmt.Errorf("%s.left: is required", path)
+	}
+	if cmp.Op == "" {
+		return Condition{}, fmt.Errorf("%s.op: is required", path)
+	}
+	if len(cmp.Right) == 0 {
+		return Condition{}, fmt.Errorf("%s.right: is required", path)
+	}
+	if _, ok := operators[cmp.Op]; !ok {
+		return Condition{}, fmt.Errorf("%s.op: %q is not supported, use one of gt, gte, lt, lte, crosses_above, crosses_below", path, cmp.Op)
+	}
+	if err := validateOperand(path+".left", cmp.Left); err != nil {
+		return Condition{}, err
+	}
+	if err := validateOperand(path+".right", cmp.Right); err != nil {
+		return Condition{}, err
+	}
+	return Condition{
+		Comparison: true,
+		Left:       cmp.Left,
+		Op:         cmp.Op,
+		Right:      cmp.Right,
+	}, nil
+}
+
+func validateOperand(path string, raw json.RawMessage) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return fmt.Errorf("%s: invalid operand", path)
+	}
+	if len(m) != 1 {
+		return fmt.Errorf("%s: operand must have exactly one key", path)
+	}
+	for key, body := range m {
+		switch key {
+		case "value":
+			var v float64
+			if err := json.Unmarshal(body, &v); err != nil {
+				return fmt.Errorf("%s.value: must be a number", path)
+			}
+			if !isFinite(v) {
+				return fmt.Errorf("%s.value: must be a finite number", path)
+			}
+		case "price":
+			if string(body) != "{}" && string(body) != "null" {
+				var extra map[string]json.RawMessage
+				if json.Unmarshal(body, &extra) == nil && len(extra) > 0 {
+					return fmt.Errorf("%s.price: unexpected fields", path)
+				}
+			}
+		case "field":
+			var f string
+			if err := json.Unmarshal(body, &f); err != nil || strings.TrimSpace(f) == "" {
+				return fmt.Errorf("%s.field: must be a non-empty string", path)
+			}
+		case "indicator":
+			return validateIndicator(path+".indicator", body)
+		default:
+			return fmt.Errorf("%s: unknown operand %q", path, key)
+		}
+	}
+	return nil
+}
+
+func validateIndicator(path string, raw json.RawMessage) error {
+	var ind IndicatorOperand
+	if err := json.Unmarshal(raw, &ind); err != nil {
+		return fmt.Errorf("%s: invalid indicator", path)
+	}
+	allowed := map[string]struct{}{
+		"name": {}, "interval": {}, "time_period": {}, "output": {},
+	}
+	if err := disallowUnknown(raw, allowed); err != nil {
+		return fmt.Errorf("%s: %v", path, err)
+	}
+	if strings.TrimSpace(ind.Name) == "" {
+		return fmt.Errorf("%s.name: is required", path)
+	}
+	if ind.TimePeriod <= 0 {
+		return fmt.Errorf("%s.time_period: must be greater than 0", path)
+	}
+	if _, ok := allowedIntervals[ind.Interval]; !ok {
+		return fmt.Errorf("%s.interval: %q is not supported, use one of 1min, 5min, 1h, 1day", path, ind.Interval)
+	}
+	if _, intraday := intradayIntervals[ind.Interval]; intraday {
+		if _, ok := streamIndicators[ind.Name]; !ok {
+			return fmt.Errorf("%s.name: %q is not computed locally for stream intervals, use one of sma, ema, rsi, macd, bbands, roc", path, ind.Name)
+		}
+	}
+	return nil
+}
+
+func validateIntervalMix(cond Condition) error {
+	has1day := false
+	hasIntra := false
+	walkMix(cond, &has1day, &hasIntra)
+	if has1day && hasIntra {
+		return fmt.Errorf("condition: cannot mix 1day and intraday intervals in the same rule")
+	}
+	return nil
+}
+
+func walkMix(c Condition, has1day, hasIntra *bool) {
+	if c.News != nil {
+		return
+	}
+	if c.Comparison {
+		checkOperandMix(c.Left, has1day, hasIntra)
+		checkOperandMix(c.Right, has1day, hasIntra)
+		return
+	}
+	for _, child := range c.All {
+		walkMix(child, has1day, hasIntra)
+	}
+	for _, child := range c.Any {
+		walkMix(child, has1day, hasIntra)
+	}
+}
+
+func checkOperandMix(raw json.RawMessage, has1day, hasIntra *bool) {
+	op, err := ParseOperand(raw)
+	if err != nil || op.Indicator == nil {
+		return
+	}
+	switch op.Indicator.Interval {
+	case "1day":
+		*has1day = true
+	case "1min", "5min", "1h":
+		*hasIntra = true
+	}
+}
+
+func disallowUnknown(raw json.RawMessage, allowed map[string]struct{}) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return err
+	}
+	for k := range m {
+		if _, ok := allowed[k]; !ok {
+			return fmt.Errorf("unknown field %q", k)
+		}
+	}
+	return nil
+}
+
+func ValidatedNumeric(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
