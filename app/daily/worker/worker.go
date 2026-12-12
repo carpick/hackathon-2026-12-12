@@ -45,6 +45,7 @@ type Worker struct {
 	lastRun map[string]time.Time
 	series  sync.Map // symbol -> []indicators.Candle warmed this tick
 	fields  sync.Map // symbol|fieldPath -> cachedField
+	done    chan struct{}
 }
 
 type cachedField struct {
@@ -70,10 +71,13 @@ func New(log *slog.Logger, db *sql.DB, daily *dailyrepo.Repository, alerts *aler
 		alerts:  alerts,
 		market:  market,
 		lastRun: make(map[string]time.Time),
+		done:    make(chan struct{}),
 	}
 }
 
+// Run polls until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) {
+	defer close(w.done)
 	t := time.NewTicker(w.cfg.PollInterval)
 	defer t.Stop()
 	for {
@@ -84,6 +88,11 @@ func (w *Worker) Run(ctx context.Context) {
 			_ = w.tick(ctx)
 		}
 	}
+}
+
+// Wait blocks until Run returns after ctx cancellation.
+func (w *Worker) Wait() {
+	<-w.done
 }
 
 // Tick runs one scheduler iteration (exported for tests).
@@ -240,6 +249,9 @@ func (w *Worker) evalDailyRule(ctx context.Context, pr parsedRule) {
 		if len(candles) == 0 {
 			continue
 		}
+		if !candleOnDate(candles, lastClosed) {
+			continue
+		}
 		date := lastClosed
 		prevDate := twelvedata.DayBefore(candles, date)
 		if prevDate == "" {
@@ -263,15 +275,19 @@ func (w *Worker) evalDailyRule(ctx context.Context, pr parsedRule) {
 		wasMatched := have && st.Matched
 		if fired && !wasMatched {
 			values, _ := json.Marshal(map[string]any{"price": cur["price"]})
-			_ = w.persistDailyAlert(ctx, pr, sym, date, values)
+			if err := w.persistDailyFiring(ctx, pr, sym, date, values, true); err != nil {
+				w.log.Debug("daily alert", "err", err)
+				continue
+			}
+			continue
 		}
-		if fired != wasMatched {
-			_ = w.repo.SetRuleState(ctx, pr.Rule.RuleID, sym, fired)
+		if !fired && wasMatched {
+			_ = w.repo.SetRuleState(ctx, pr.Rule.RuleID, sym, false)
 		}
 	}
 }
 
-func (w *Worker) persistDailyAlert(ctx context.Context, pr parsedRule, sym, triggeredAt string, values json.RawMessage) error {
+func (w *Worker) persistDailyFiring(ctx context.Context, pr parsedRule, sym, triggeredAt string, values json.RawMessage, matched bool) error {
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -287,7 +303,29 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	if err != nil {
 		return err
 	}
+	m := 0
+	if matched {
+		m = 1
+	}
+	now := w.cfg.Now().UTC().Format(time.RFC3339)
+	_, err = tx.ExecContext(ctx, `
+INSERT INTO rule_states (rule_id, symbol, matched, updated_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(rule_id, symbol) DO UPDATE SET matched=excluded.matched, updated_at=excluded.updated_at`,
+		pr.Rule.RuleID, sym, m, now)
+	if err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+func candleOnDate(candles []indicators.Candle, date string) bool {
+	for _, c := range candles {
+		if c.Datetime == date {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Worker) evalNewsRule(ctx context.Context, pr parsedRule) {
@@ -295,6 +333,7 @@ func (w *Worker) evalNewsRule(ctx context.Context, pr parsedRule) {
 		return
 	}
 	keyword := newsContains(pr.Condition)
+	ruleStart, _ := time.Parse(time.RFC3339, pr.Rule.CreatedAt)
 	for _, sym := range pr.Rule.Symbols {
 		articles, err := w.market.FetchNews(ctx, sym)
 		if err != nil {
@@ -304,7 +343,10 @@ func (w *Worker) evalNewsRule(ctx context.Context, pr parsedRule) {
 			if keyword != "" && !matchesNews(keyword, art.Title, art.Summary) {
 				continue
 			}
-			seen, err := w.repo.HasSeenNews(ctx, sym, art.Key)
+			if !ruleStart.IsZero() && art.PublishedAt.Before(ruleStart) {
+				continue
+			}
+			seen, err := w.repo.HasSeenNews(ctx, pr.Rule.RuleID, sym, art.Key)
 			if err != nil || seen {
 				continue
 			}
@@ -344,9 +386,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?)`,
 	}
 	now := w.cfg.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
-INSERT OR IGNORE INTO seen_news (symbol, news_key, published_at, seen_at)
-VALUES (?, ?, ?, ?)`,
-		sym, art.Key, triggered, now.Format(time.RFC3339))
+INSERT OR IGNORE INTO seen_news (rule_id, symbol, news_key, published_at, seen_at)
+VALUES (?, ?, ?, ?, ?)`,
+		pr.Rule.RuleID, sym, art.Key, triggered, now.Format(time.RFC3339))
 	if err != nil {
 		return err
 	}

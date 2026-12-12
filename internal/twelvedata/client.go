@@ -147,6 +147,34 @@ func (c *Client) FetchJSON(ctx context.Context, endpoint string, params url.Valu
 	})
 }
 
+// getCachedEphemeral is in-memory only (used for news polling buckets).
+func (c *Client) getCachedEphemeral(ctx context.Context, key string, fetch func() ([]byte, error)) ([]byte, error) {
+	if v, ok := c.mem.Load(key); ok {
+		return v.([]byte), nil
+	}
+	v, err, _ := c.sf.Do(key, func() (any, error) {
+		if b, ok := c.mem.Load(key); ok {
+			return b.([]byte), nil
+		}
+		b, err := fetch()
+		if err != nil {
+			return nil, err
+		}
+		if errorJSON(b) {
+			if dailyQuotaJSON(b) || perMinuteRateLimitJSON(b) {
+				return nil, twelvedataAPIError(b)
+			}
+			return nil, twelvedataAPIError(b)
+		}
+		c.mem.Store(key, b)
+		return b, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.([]byte), nil
+}
+
 func (c *Client) getCached(ctx context.Context, key string, fetch func() ([]byte, error)) ([]byte, error) {
 	if v, ok := c.mem.Load(key); ok {
 		return v.([]byte), nil

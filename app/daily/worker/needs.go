@@ -52,8 +52,6 @@ func collectNeeds(rules []parsedRule) map[string]DataNeed {
 				for _, f := range dailysvc.CollectFieldPaths(pr.Condition) {
 					addNeed(out, DataNeed{Symbol: sym, Kind: KindField, Field: f})
 				}
-			case engine.ModeStream:
-				addNeed(out, DataNeed{Symbol: sym, Kind: KindDailyCandles})
 			}
 		}
 	}

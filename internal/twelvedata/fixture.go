@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/carpick/hackathon-2026-12-12/app/indicators"
@@ -80,7 +81,10 @@ func NewFixtureClient(path string) (*FixtureClient, error) {
 					f.fundamental[sym] = map[string][]byte{}
 				}
 				for ep, body := range endpoints {
-					if ep[0] != '/' {
+					if ep == "" {
+						continue
+					}
+					if !strings.HasPrefix(ep, "/") {
 						ep = "/" + ep
 					}
 					f.fundamental[sym][ep] = append([]byte(nil), body...)

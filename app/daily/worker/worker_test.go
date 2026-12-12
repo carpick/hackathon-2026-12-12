@@ -61,6 +61,10 @@ func (m *countMarket) get(k string) int {
 	return m.calls[k]
 }
 
+func ruleCreatedBeforeNews() string {
+	return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
+}
+
 func openTestDB(t *testing.T) (*sql.DB, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -111,7 +115,7 @@ func TestSchedulerDedupAcrossUsers(t *testing.T) {
 func TestNewsDedupAndRestart(t *testing.T) {
 	db, path := openTestDB(t)
 	_, err := db.Exec(`INSERT INTO rules (rule_id, user_id, name, symbols_json, condition_json, mode, created_at)
-VALUES ('r1','u1','news', '["AAPL"]', '{"news":{}}', 'news', ?)`, time.Now().UTC().Format(time.RFC3339))
+VALUES ('r1','u1','news', '["AAPL"]', '{"news":{}}', 'news', ?)`, ruleCreatedBeforeNews())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,11 +169,37 @@ VALUES ('r1','u1','news', '["AAPL"]', '{"news":{}}', 'news', ?)`, time.Now().UTC
 	}
 }
 
+func TestTwoNewsRulesSameSymbol(t *testing.T) {
+	db, _ := openTestDB(t)
+	for _, rid := range []string{"r-a", "r-b"} {
+		_, err := db.Exec(`INSERT INTO rules (rule_id, user_id, name, symbols_json, condition_json, mode, created_at)
+VALUES (?, 'u1', 'news', '["AAPL"]', '{"news":{}}', 'news', ?)`, rid, ruleCreatedBeforeNews())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	market := &countMarket{}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	w := worker.New(log, db, dailyrepo.New(db, db), alertrepo.New(db, db), market, worker.Config{
+		Now: func() time.Time { return time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC) },
+	})
+	if err := w.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE symbol='AAPL'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("want 2 alerts for two rules, got %d", n)
+	}
+}
+
 func TestNewsContainsFilter(t *testing.T) {
 	db, _ := openTestDB(t)
 	cond := `{"news":{"contains":"alpha"}}`
 	_, err := db.Exec(`INSERT INTO rules (rule_id, user_id, name, symbols_json, condition_json, mode, created_at)
-VALUES ('r2','u1','news-filter', '["AAPL"]', ?, 'news', ?)`, cond, time.Now().UTC().Format(time.RFC3339))
+VALUES ('r2','u1','news-filter', '["AAPL"]', ?, 'news', ?)`, cond, ruleCreatedBeforeNews())
 	if err != nil {
 		t.Fatal(err)
 	}

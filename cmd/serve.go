@@ -65,13 +65,18 @@ func init() {
 			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			var dailyW *dailyworker.Worker
 			if schedulerMarket != nil {
-				w := dailyworker.New(log, db.Writer, dailyrepo.New(db.Writer, db.Reader), alertRepo, schedulerMarket, dailyworker.Config{
+				dailyW = dailyworker.New(log, db.Writer, dailyrepo.New(db.Writer, db.Reader), alertRepo, schedulerMarket, dailyworker.Config{
 					PollInterval: cfg.WorkerPollInterval,
 				})
-				go w.Run(ctx)
+				go dailyW.Run(ctx)
 			}
-			return server.RunWithContext(ctx, cfg, log, deps)
+			runErr := server.RunWithContext(ctx, cfg, log, deps)
+			if dailyW != nil {
+				dailyW.Wait()
+			}
+			return runErr
 		},
 	})
 }

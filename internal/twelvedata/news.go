@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -49,7 +50,8 @@ func (c *Client) FetchNews(ctx context.Context, symbol string) ([]Article, error
 	if c.newsDisabled {
 		return nil, nil
 	}
-	raw, err := c.getCached(ctx, newsCacheKey(symbol), func() ([]byte, error) {
+	key := newsCacheKey(symbol, c.clk.Now())
+	raw, err := c.getCachedEphemeral(ctx, key, func() ([]byte, error) {
 		return c.doRequest(ctx, c.newsEndpoint(), params, 1)
 	})
 	if err != nil {
@@ -65,8 +67,9 @@ func (c *Client) FetchNews(ctx context.Context, symbol string) ([]Article, error
 	return ParseNewsArticles(raw)
 }
 
-func newsCacheKey(symbol string) string {
-	return strings.Join([]string{"news", symbol, "", "", "0"}, "|")
+func newsCacheKey(symbol string, now time.Time) string {
+	bucket := now.UTC().Unix() / 60
+	return strings.Join([]string{"news", symbol, strconv.FormatInt(bucket, 10), "", "0"}, "|")
 }
 
 // ParseNewsArticles accepts common Twelve Data / partner news JSON shapes.

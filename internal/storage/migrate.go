@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 //go:embed migrations/*.sql
@@ -23,21 +24,49 @@ func Migrate(db *sql.DB) error {
 		}
 	}
 	sort.Strings(names)
+
+	applied, err := loadAppliedMigrations(db)
+	if err != nil {
+		return err
+	}
+
 	for _, name := range names {
+		if applied[name] {
+			continue
+		}
 		body, err := migrationFS.ReadFile("migrations/" + name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
 		for _, stmt := range splitSQL(string(body)) {
 			if _, err := db.Exec(stmt); err != nil {
-				if strings.Contains(err.Error(), "duplicate column name") {
-					continue
-				}
 				return fmt.Errorf("exec migration %s: %w", name, err)
 			}
 		}
+		now := time.Now().UTC().Format(time.RFC3339)
+		if _, err := db.Exec(`INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)`, name, now); err != nil {
+			return fmt.Errorf("record migration %s: %w", name, err)
+		}
 	}
 	return nil
+}
+
+func loadAppliedMigrations(db *sql.DB) (map[string]bool, error) {
+	out := map[string]bool{}
+	rows, err := db.Query(`SELECT name FROM schema_migrations`)
+	if err != nil {
+		// Table may not exist yet; first migration creates it.
+		return out, nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out[name] = true
+	}
+	return out, rows.Err()
 }
 
 func splitSQL(s string) []string {

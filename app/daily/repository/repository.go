@@ -78,18 +78,18 @@ ON CONFLICT(rule_id, symbol) DO UPDATE SET matched=excluded.matched, updated_at=
 	return err
 }
 
-func (repo *Repository) MarkSeenNews(ctx context.Context, symbol, newsKey, publishedAt string, seenAt time.Time) error {
+func (repo *Repository) MarkSeenNews(ctx context.Context, ruleID, symbol, newsKey, publishedAt string, seenAt time.Time) error {
 	_, err := repo.w.ExecContext(ctx, `
-INSERT OR IGNORE INTO seen_news (symbol, news_key, published_at, seen_at)
-VALUES (?, ?, ?, ?)`,
-		symbol, newsKey, publishedAt, seenAt.UTC().Format(time.RFC3339))
+INSERT OR IGNORE INTO seen_news (rule_id, symbol, news_key, published_at, seen_at)
+VALUES (?, ?, ?, ?, ?)`,
+		ruleID, symbol, newsKey, publishedAt, seenAt.UTC().Format(time.RFC3339))
 	return err
 }
 
-func (repo *Repository) HasSeenNews(ctx context.Context, symbol, newsKey string) (bool, error) {
+func (repo *Repository) HasSeenNews(ctx context.Context, ruleID, symbol, newsKey string) (bool, error) {
 	var one int
 	err := repo.r.QueryRowContext(ctx, `
-SELECT 1 FROM seen_news WHERE symbol = ? AND news_key = ?`, symbol, newsKey).Scan(&one)
+SELECT 1 FROM seen_news WHERE rule_id = ? AND symbol = ? AND news_key = ?`, ruleID, symbol, newsKey).Scan(&one)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
