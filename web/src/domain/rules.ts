@@ -1,5 +1,6 @@
 import type { Condition, Interval, Operand } from '../api/types.ts'
 import { serializeCondition } from '../api/serialize.ts'
+import { validateIndicatorParams } from './indicators.ts'
 
 const INTRADAY: ReadonlySet<Interval> = new Set(['1min', '5min', '1h'])
 
@@ -100,6 +101,17 @@ export function hasMixedIntervals(condition: Condition): boolean {
     if (iv !== undefined && INTRADAY.has(iv)) sawIntra = true
   })
   return saw1Day && sawIntra
+}
+
+export function findInvalidIndicator(condition: Condition): string | null {
+  let message: string | null = null
+  walkOperands(condition, (op) => {
+    if (message !== null) return
+    if ('indicator' in op) {
+      message = validateIndicatorParams(op.indicator)
+    }
+  })
+  return message
 }
 
 function walkCondition(

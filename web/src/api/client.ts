@@ -1,5 +1,7 @@
 import { ApiError, parseErrorResponse } from './errors.ts'
 import { asCalendarDate, asRfc3339UtcTimestamp } from './dates.ts'
+import { normalizeConditionForApi } from '../domain/normalize.ts'
+import { findInvalidIndicator } from '../domain/rules.ts'
 import { serializeCondition } from './serialize.ts'
 import type {
   BacktestResponse,
@@ -60,10 +62,16 @@ export function createApiClient(options: ApiClientOptions = {}) {
       userId: string,
       body: CreateRuleRequest,
     ): Promise<CreateRuleResponse> {
+      const indicatorErr = findInvalidIndicator(body.condition)
+      if (indicatorErr) {
+        throw new ApiError(400, { error: indicatorErr })
+      }
       const payload = {
         name: body.name,
         symbols: body.symbols,
-        condition: serializeCondition(body.condition),
+        condition: serializeCondition(
+          normalizeConditionForApi(body.condition),
+        ),
       }
       const res = await fetchFn(
         `${base}/users/${encodeURIComponent(userId)}/rules`,

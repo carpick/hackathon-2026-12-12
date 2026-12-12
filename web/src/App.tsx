@@ -2,6 +2,7 @@ import { Activity, Bell, LayoutDashboard, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api } from './api/client.ts'
 import { USER_ID_STORAGE_KEY } from './config.ts'
+import { RuleBuilder } from './features/builder/RuleBuilder.tsx'
 
 type HealthState = 'loading' | 'ok' | 'error'
 
@@ -11,9 +12,9 @@ function loadUserId(): string {
   try {
     const stored = localStorage.getItem(USER_ID_STORAGE_KEY)
     const trimmed = stored?.trim()
-    return trimmed || 'demo-user'
+    return trimmed || 'trader-1'
   } catch {
-    return 'demo-user'
+    return 'trader-1'
   }
 }
 
@@ -38,7 +39,7 @@ export default function App() {
   }, [])
 
   const onUserIdChange = useCallback((value: string) => {
-    const next = value.trim() || 'demo-user'
+    const next = value.trim() || 'trader-1'
     setUserId(next)
     try {
       localStorage.setItem(USER_ID_STORAGE_KEY, next)
@@ -119,12 +120,7 @@ export default function App() {
             userHint={userId}
           />
         ) : (
-          <Placeholder
-            icon={<Wrench className="h-10 w-10 text-zinc-600" />}
-            title="Rule Builder"
-            description="Visual rule composer for conditions, symbols, and modes ships in issue #3. Typed client helpers in src/api and src/domain are ready."
-            userHint={userId}
-          />
+          <RuleBuilder userId={userId} />
         )}
       </main>
 

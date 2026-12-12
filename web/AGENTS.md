@@ -8,7 +8,8 @@ Vite + React + TypeScript front-end embedded by `web/embed.go` (`//go:embed dist
 | --- | --- |
 | `src/api/` | OpenAPI-aligned types, `ApiError`, typed `createApiClient`, date helpers |
 | `src/domain/` | Rule mode / interval validation helpers and strict condition JSON |
-| `src/App.tsx` | Shell: health indicator, persisted `user_id`, nav placeholders |
+| `src/features/builder/` | Trader Rule Builder (presets, AST editor, JSON sync) |
+| `src/App.tsx` | Shell: health indicator, persisted `user_id`, nav |
 | `src/config.ts` | Feature flags (`VITE_ENABLE_NEWS_RULES`) |
 | `dist/` | Production build output consumed by Go embed (run `npm run build`) |
 

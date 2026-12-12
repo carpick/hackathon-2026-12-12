@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeRuleMode,
+  findInvalidIndicator,
   hasIntradayIndicator,
   hasMixedIntervals,
   strictConditionJson,
@@ -29,7 +30,13 @@ describe('rules domain', () => {
         right: { value: 0 },
       }),
     ).toBe('daily')
+    expect(computeRuleMode({ news: {} })).toBe('news')
     expect(computeRuleMode({ news: { contains: 'earnings' } })).toBe('news')
+    expect(
+      computeRuleMode({
+        all: [{ news: {} }, streamCond],
+      }),
+    ).toBe('news')
   })
 
   it('detects intraday indicators and mixed intervals', () => {
@@ -40,6 +47,23 @@ describe('rules domain', () => {
         all: [dailyCond, streamCond],
       }),
     ).toBe(true)
+  })
+
+  it('findInvalidIndicator walks the tree', () => {
+    expect(
+      findInvalidIndicator({
+        all: [
+          streamCond,
+          {
+            left: {
+              indicator: { name: 'rsi', interval: '5min', time_period: 0 },
+            },
+            op: 'lt',
+            right: { value: 1 },
+          },
+        ],
+      }),
+    ).toContain('greater than 0')
   })
 
   it('strictConditionJson matches serializer output', () => {

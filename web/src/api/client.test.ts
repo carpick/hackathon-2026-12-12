@@ -47,6 +47,28 @@ describe('createApiClient', () => {
     })
   })
 
+  it('rejects createRule with invalid indicator params client-side', async () => {
+    const fetchFn = vi.fn()
+    const client = createApiClient({ fetchFn })
+    await expect(
+      client.createRule('u1', {
+        name: 'n',
+        symbols: ['EUR/USD'],
+        condition: {
+          left: {
+            indicator: { name: 'rsi', interval: '5min', time_period: 0 },
+          },
+          op: 'lt',
+          right: { value: 1 },
+        },
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: 'time_period must be greater than 0',
+    })
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+
   it('parses ApiError from 400', async () => {
     const fetchFn = vi
       .fn()
