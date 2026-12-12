@@ -2,6 +2,7 @@ package stream_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,34 @@ import (
 	"github.com/carpick/hackathon-2026-12-12/internal/testutil"
 	"github.com/carpick/hackathon-2026-12-12/internal/timefmt"
 )
+
+func TestEVAL5MinSMAFiresOnThirdClosedCandle(t *testing.T) {
+	h := testutil.NewHarness(t)
+	body := `{"name":"lvl","symbols":["EVAL:L4"],"condition":{"left":{"indicator":{"name":"sma","interval":"5min","time_period":3}},"op":"gt","right":{"value":10.5}}}`
+	postRule(t, h, "u", body)
+	base := time.Date(2026, 12, 12, 15, 0, 0, 0, time.UTC)
+	postTicks(t, h, tickLine("EVAL:L4", 10, base))
+	postTicks(t, h, tickLine("EVAL:L4", 11, base.Add(5*time.Minute)))
+	postTicks(t, h, tickLine("EVAL:L4", 12, base.Add(10*time.Minute)))
+	postTicks(t, h, tickLine("EVAL:L4", 12, base.Add(15*time.Minute)))
+	if alertCount(t, h, "u") != 1 {
+		t.Fatalf("want one alert on 3rd 5min close, got %d", alertCount(t, h, "u"))
+	}
+	raw := getAlerts(t, h, "u", "1970-01-01T00:00:00.000Z")
+	var payload struct {
+		Alerts []struct {
+			TriggeredAt string `json:"triggered_at"`
+		} `json:"alerts"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil || len(payload.Alerts) != 1 {
+		t.Fatalf("alerts parse: %v len %d", err, len(payload.Alerts))
+	}
+	got := payload.Alerts[0].TriggeredAt
+	want := timefmt.FormatUTC(base.Add(15 * time.Minute))
+	if got != want {
+		t.Fatalf("triggered_at %s want %s (3rd close, not delayed)", got, want)
+	}
+}
 
 func TestIndicatorCrossesAboveOnBarClose(t *testing.T) {
 	h := testutil.NewHarness(t)

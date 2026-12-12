@@ -5,6 +5,32 @@ import (
 	"testing"
 )
 
+func TestEvalIndicatorPresentInCurOnlyForLevelCompare(t *testing.T) {
+	raw := []byte(`{"left":{"indicator":{"name":"sma","interval":"5min","time_period":3}},"op":"gt","right":{"value":10.5}}`)
+	cond, err := validateCondition("condition", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := EvalContext{}
+	cur := EvalContext{cond.leftC.key: 11}
+	if !Eval(cond, prev, cur) {
+		t.Fatal("gt should be true when indicator is defined in cur but not prev")
+	}
+}
+
+func TestEvalIndicatorPresentInCurOnlyNotCross(t *testing.T) {
+	raw := []byte(`{"left":{"indicator":{"name":"sma","interval":"5min","time_period":3}},"op":"crosses_above","right":{"value":10.5}}`)
+	cond, err := validateCondition("condition", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := EvalContext{}
+	cur := EvalContext{cond.leftC.key: 11}
+	if Eval(cond, prev, cur) {
+		t.Fatal("cross must not fire without prior indicator value in prev")
+	}
+}
+
 func TestEvalMissingCurOperandNotFromPrev(t *testing.T) {
 	raw := []byte(`{"left":{"price":{}},"op":"gt","right":{"value":0}}`)
 	cond, err := validateCondition("condition", raw)
