@@ -22,7 +22,7 @@ type SubmitState =
 
 export function RuleBuilder(props: {
   userId: string
-  onRuleCreated?: (ruleId: string, userId: string) => void
+  onRuleCreated?: (ruleId: string, ownerId: string) => void
 }) {
   const [name, setName] = useState('')
   const [symbols, setSymbols] = useState<string[]>(['EUR/USD'])
@@ -43,6 +43,13 @@ export function RuleBuilder(props: {
 
   const mode = useMemo(() => computeRuleMode(condition), [condition])
   const mixed = useMemo(() => hasMixedIntervals(condition), [condition])
+
+  const createDisabledReason =
+    submit.kind === 'loading'
+      ? 'Creating rule…'
+      : mixed
+        ? 'Cannot create: a rule cannot combine 1day indicators with intraday (1min, 5min, 1h) in one condition tree.'
+        : undefined
 
   const applyPresetById = useCallback((id: string) => {
     const preset = applyPreset(id)
@@ -181,6 +188,7 @@ export function RuleBuilder(props: {
         <button
           type="button"
           disabled={submit.kind === 'loading' || mixed}
+          title={createDisabledReason}
           onClick={() => void onSubmit()}
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-3 text-sm font-semibold text-zinc-950 hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
