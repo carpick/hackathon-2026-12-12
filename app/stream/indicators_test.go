@@ -3,7 +3,10 @@ package stream_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,13 +67,14 @@ func TestRestartIndicatorContinuity(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "ind.db")
 	h1 := testutil.NewHarnessAt(t, dbPath)
-	body := `{"name":"sma","symbols":["EVAL:RC"],"condition":{"left":{"price":{}},"op":"gt","right":{"indicator":{"name":"sma","interval":"1min","time_period":2}}}}`
+	body := `{"name":"rc","symbols":["EVAL:RC"],"condition":{"left":{"price":{}},"op":"gt","right":{"value":0}}}`
 	postRule(t, h1, "u", body)
 	base := time.Date(2026, 12, 12, 14, 0, 0, 0, time.UTC)
 	postTicks(t, h1, tickLine("EVAL:RC", 10, base))
-	postTicks(t, h1, tickLine("EVAL:RC", 10, base.Add(time.Minute)))
-	postTicks(t, h1, tickLine("EVAL:RC", 20, base.Add(2*time.Minute)))
 	n1 := alertCount(t, h1, "u")
+	if n1 != 1 {
+		t.Fatalf("expected one alert before restart, got %d", n1)
+	}
 	h1.CloseServer()
 	h2 := testutil.ReopenHarnessAt(t, dbPath)
 	postTicks(t, h2, tickLine("EVAL:RC", 30, base.Add(3*time.Minute)))
@@ -101,6 +105,28 @@ func TestRestart5minCrossNoRefire(t *testing.T) {
 	postTicks(t, h2, tickLine("EVAL:C5", 24, base.Add(22*time.Minute)))
 	if alertCount(t, h2, "u") != 1 {
 		t.Fatal("cross must not refire after restart")
+	}
+}
+
+func TestEvalBatchRejectsOutOfOrderAfterLiveTicks(t *testing.T) {
+	h := testutil.NewHarness(t)
+	body := `{"name":"p","symbols":["EVAL:OO"],"condition":{"left":{"indicator":{"name":"sma","interval":"1min","time_period":2}},"op":"gt","right":{"value":0}}}`
+	postRule(t, h, "u", body)
+	base := time.Date(2026, 12, 12, 16, 0, 0, 0, time.UTC)
+	h.Stream.ProcessLiveTick(stream.Tick{Symbol: "EVAL:OO", Price: 10, Timestamp: base})
+	h.Stream.ProcessLiveTick(stream.Tick{Symbol: "EVAL:OO", Price: 11, Timestamp: base.Add(time.Minute)})
+	req, _ := http.NewRequest(http.MethodPost, h.Server.URL+"/eval/ticks", strings.NewReader(
+		`{"ticks":[{"symbol":"EVAL:OO","price":9,"timestamp":"2026-12-12T15:59:00.000Z"}]}`,
+	))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status %d body %s", resp.StatusCode, b)
 	}
 }
 

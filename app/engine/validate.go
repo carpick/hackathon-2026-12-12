@@ -357,40 +357,47 @@ func indicatorLimits(path string, raw json.RawMessage) error {
 }
 
 func validateIntervalMix(cond Condition) error {
-	has1day := false
+	hasDaily := false
 	hasIntra := false
-	walkMix(cond, &has1day, &hasIntra)
-	if has1day && hasIntra {
-		return fmt.Errorf("condition: cannot mix 1day and intraday intervals in the same rule")
+	walkMix(cond, &hasDaily, &hasIntra)
+	if hasDaily && hasIntra {
+		return fmt.Errorf("condition: cannot mix daily operands (1day or field) with intraday intervals (1min, 5min, 1h) in the same rule")
 	}
 	return nil
 }
 
-func walkMix(c Condition, has1day, hasIntra *bool) {
+func walkMix(c Condition, hasDaily, hasIntra *bool) {
 	if c.News != nil {
 		return
 	}
 	if c.Comparison {
-		checkOperandMix(c.Left, has1day, hasIntra)
-		checkOperandMix(c.Right, has1day, hasIntra)
+		checkOperandMix(c.Left, hasDaily, hasIntra)
+		checkOperandMix(c.Right, hasDaily, hasIntra)
 		return
 	}
 	for _, child := range c.All {
-		walkMix(child, has1day, hasIntra)
+		walkMix(child, hasDaily, hasIntra)
 	}
 	for _, child := range c.Any {
-		walkMix(child, has1day, hasIntra)
+		walkMix(child, hasDaily, hasIntra)
 	}
 }
 
-func checkOperandMix(raw json.RawMessage, has1day, hasIntra *bool) {
+func checkOperandMix(raw json.RawMessage, hasDaily, hasIntra *bool) {
 	op, err := ParseOperand(raw)
-	if err != nil || op.Indicator == nil {
+	if err != nil {
+		return
+	}
+	if op.Field != nil {
+		*hasDaily = true
+		return
+	}
+	if op.Indicator == nil {
 		return
 	}
 	switch op.Indicator.Interval {
 	case "1day":
-		*has1day = true
+		*hasDaily = true
 	case "1min", "5min", "1h":
 		*hasIntra = true
 	}
