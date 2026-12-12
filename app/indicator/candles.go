@@ -111,6 +111,30 @@ func (c *IntervalCandles) OnTick(price float64, ts time.Time) (closed float64, d
 	return 0, false, accepted
 }
 
+// CorrectClosedBar updates the close of an already-closed bar when a live tick
+// arrives with a timestamp in that bucket (correction after the bar closed).
+func (c *IntervalCandles) CorrectClosedBar(price float64, ts time.Time) bool {
+	if c == nil {
+		return false
+	}
+	bucket := BucketStart(ts, c.Interval).UTC()
+	if c.Open != nil && !bucket.Before(c.Open.BucketStart) {
+		return false
+	}
+	return c.Closes.correctAt(bucket, price)
+}
+
+func (r *CloseRing) correctAt(start time.Time, close float64) bool {
+	start = start.UTC()
+	for i := range r.data {
+		if i < len(r.starts) && r.starts[i].Equal(start) {
+			r.data[i] = close
+			return true
+		}
+	}
+	return false
+}
+
 // CloneIntervalCandles deep-copies candle state.
 func CloneIntervalCandles(c *IntervalCandles) *IntervalCandles {
 	if c == nil {

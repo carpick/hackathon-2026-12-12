@@ -243,7 +243,7 @@ func (s *Service) ProcessEvalBatch(ctx context.Context, ticks []Tick) (int, erro
 
 	var results []tickResult
 	for _, tick := range ticks {
-		res := s.shards[shardFor(tick.Symbol)].processSync(tick, idx, now)
+		res := s.shards[shardFor(tick.Symbol)].processSync(tick, idx, now, false)
 		results = append(results, res)
 	}
 
@@ -282,7 +282,7 @@ func (s *Service) ProcessEvalBatch(ctx context.Context, ticks []Tick) (int, erro
 func (s *Service) ProcessLiveTick(tick Tick) {
 	idx := s.index.load()
 	now := s.now()
-	res := s.shards[shardFor(tick.Symbol)].processSync(tick, idx, now)
+	res := s.shards[shardFor(tick.Symbol)].processSync(tick, idx, now, true)
 	s.commit.enqueue(res)
 }
 

@@ -74,6 +74,7 @@ go build -ldflags "-s -w -X github.com/carpick/hackathon-2026-12-12/internal/ver
 `POST /eval/ticks` is **unauthenticated** (matches the public eval runner).
 
 Limits: rule bodies ≤ 1 MiB and tick batches ≤ 16 MiB (`413` above); indicator periods ≤ 500 for new rules; backtest `days` ≤ 1000.
+A single rule cannot mix stream intervals (`1min`, `5min`, `1h`) with daily operands (`1day` indicators or `field` fundamentals); the API returns `400 Bad Request` with an explanatory error.
 Alert `triggered_at` / `detected_at` are RFC 3339 UTC with milliseconds in every mode; `detected_at` is stamped at commit.
 
 ## Docker Compose (local or VPS)

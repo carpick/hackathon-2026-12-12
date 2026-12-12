@@ -61,10 +61,11 @@ type shard struct {
 }
 
 type shardJob struct {
-	tick  Tick
-	index *RuleIndex
-	now   time.Time
-	resp  chan tickResult
+	tick                 Tick
+	index                *RuleIndex
+	now                  time.Time
+	allowCloseCorrection bool
+	resp                 chan tickResult
 }
 
 func newShard() *shard {
@@ -80,7 +81,7 @@ func newShard() *shard {
 
 func (s *shard) loop() {
 	for job := range s.jobs {
-		res := s.process(job.tick, job.index, job.now)
+		res := s.process(job.tick, job.index, job.now, job.allowCloseCorrection)
 		job.resp <- res
 	}
 	close(s.done)
@@ -91,9 +92,9 @@ func (s *shard) close() {
 	<-s.done
 }
 
-func (s *shard) processSync(tick Tick, idx *RuleIndex, now time.Time) tickResult {
+func (s *shard) processSync(tick Tick, idx *RuleIndex, now time.Time, allowCloseCorrection bool) tickResult {
 	resp := make(chan tickResult, 1)
-	s.jobs <- shardJob{tick: tick, index: idx, now: now, resp: resp}
+	s.jobs <- shardJob{tick: tick, index: idx, now: now, allowCloseCorrection: allowCloseCorrection, resp: resp}
 	return <-resp
 }
 
@@ -264,13 +265,13 @@ func (s *shard) symbolNeedsWarmup(symbol string) bool {
 	return false
 }
 
-func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time) tickResult {
+func (s *shard) process(tick Tick, idx *RuleIndex, now time.Time, allowCloseCorrection bool) tickResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.evaluateAndApplyLocked(tick, idx, now)
+	return s.evaluateAndApplyLocked(tick, idx, now, allowCloseCorrection)
 }
 
-func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time) tickResult {
+func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time, allowCloseCorrection bool) tickResult {
 	_, needsIntra := idx.NeedsIntraday[tick.Symbol]
 
 	mem := s.symbols[tick.Symbol]
@@ -286,6 +287,9 @@ func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time)
 	if mem.hasState && mem.lastTickTS != "" {
 		if prevTS, err := timefmt.ParseRFC3339(mem.lastTickTS); err == nil {
 			if tick.Timestamp.UTC().Before(prevTS) {
+				if allowCloseCorrection && needsIntra {
+					return s.applyClosedBarCorrectionLocked(mem, tick, idx.IndicatorSpecs[tick.Symbol], now)
+				}
 				return tickResult{}
 			}
 		}
@@ -297,13 +301,9 @@ func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time)
 		s.syncIndicatorEngine(mem, specs)
 	}
 
-	var prev engine.EvalContext
-	if mem.hasState {
-		if needsIntra {
-			prev = buildEvalContext(mem.lastPrice, mem.indPrev)
-		} else {
-			prev = engine.EvalContext{"price": mem.lastPrice}
-		}
+	var prevInd map[string]float64
+	if needsIntra {
+		prevInd = cloneMap(mem.indCur)
 	}
 
 	var pending []struct {
@@ -326,8 +326,8 @@ func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time)
 				anyBarClose = true
 			}
 		}
+		mem.indPrev = prevInd
 		if anyBarClose {
-			mem.indPrev = cloneMap(mem.indCur)
 			for _, p := range pending {
 				merged := mem.indEngine.OnClose(p.iv, p.close)
 				for k, v := range merged {
@@ -335,6 +335,15 @@ func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time)
 				}
 			}
 			mem.candlesDirty = true
+		}
+	}
+
+	var prev engine.EvalContext
+	if mem.hasState {
+		if needsIntra {
+			prev = buildEvalContext(mem.lastPrice, mem.indPrev)
+		} else {
+			prev = engine.EvalContext{"price": mem.lastPrice}
 		}
 	}
 
@@ -387,11 +396,8 @@ func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time)
 	mem.hasState = true
 	mem.lastTickTS = triggeredAt
 
-	includeIntervals := needsIntra && mem.candlesDirty
+	includeIntervals := needsIntra
 	snap, _ := indicator.EncodeSnapshot(tick.Price, mem.candles, mem.indPrev, mem.indCur, includeIntervals)
-	if includeIntervals {
-		mem.candlesDirty = false
-	}
 	su := &streamrepo.SymbolState{
 		Symbol:     tick.Symbol,
 		LastTickTS: triggeredAt,
@@ -399,6 +405,40 @@ func (s *shard) evaluateAndApplyLocked(tick Tick, idx *RuleIndex, now time.Time)
 		UpdatedAt:  nowStr,
 	}
 	return tickResult{symbolUpdate: su, ruleUpdates: ruleUpdates, alerts: alerts}
+}
+
+func (s *shard) applyClosedBarCorrectionLocked(mem *symbolMem, tick Tick, specs []indicator.Spec, now time.Time) tickResult {
+	s.ensureCandles(mem)
+	s.syncIndicatorEngine(mem, specs)
+	corrected := false
+	for _, iv := range indicator.StreamIntervals {
+		if c := mem.candles[iv]; c != nil && c.CorrectClosedBar(tick.Price, tick.Timestamp) {
+			corrected = true
+		}
+	}
+	if !corrected {
+		return tickResult{}
+	}
+	mem.candlesDirty = true
+	sp := toSpecs(specs)
+	mem.indEngine = indicator.NewSymbolEngine(sp)
+	for _, iv := range indicator.StreamIntervals {
+		if c := mem.candles[iv]; c != nil {
+			mem.indEngine.Replay(iv, c.Closes.Closes())
+		}
+	}
+	mem.indCur = cloneMap(mem.indEngine.CurValues())
+	mem.indPrev = cloneMap(mem.indCur)
+	nowStr := timefmt.FormatUTC(now.UTC())
+	snap, _ := indicator.EncodeSnapshot(mem.lastPrice, mem.candles, mem.indPrev, mem.indCur, true)
+	return tickResult{
+		symbolUpdate: &streamrepo.SymbolState{
+			Symbol:     tick.Symbol,
+			LastTickTS: mem.lastTickTS,
+			Snapshot:   snap,
+			UpdatedAt:  nowStr,
+		},
+	}
 }
 
 func (s *shard) ensureCandles(mem *symbolMem) {
