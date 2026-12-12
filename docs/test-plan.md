@@ -64,18 +64,16 @@ Implemented surfaces relevant to QA (foundation through issue #4):
 - GitHub **Go CI** green: `gofmt`, `go vet`, `go build`, `go test -race`, `golangci-lint` (see [`.github/workflows/go-ci.yml`](../.github/workflows/go-ci.yml)).
 - **Web CI** green when present (frontend build/lint for `web/`).
 - Deployed engine URL reachable over HTTPS with `GET /healthz` → `{"status":"ok"}`.
-- `POST /eval/ticks` reachable without `Authorization` (public API per updated hackathon spec). **Blocked on `main` until** the backend PR lands that removes eval `BearerAuth` (`internal/server/server.go`), updates `api/openapi.yaml` / `TestEvalTicksAuth`, and drops `EVAL_TOKEN` for `/eval/ticks`.
+- `POST /eval/ticks` reachable without `Authorization` (public evaluation endpoint on `main`).
 - `evals/public_cases.json` in this repo; `evals/run_evals.py` from the spec pack (see §4.3). Run from an `evals/` directory that contains both (default `--cases public_cases.json`).
 
-### 1.6 Exit / Go–No-Go criteria (before **12:10 UTC-3** = 15:10 UTC)
+### 1.6 Exit / Go–No-Go criteria
 
 | Gate | Criterion |
 | --- | --- |
 | **Go** | All **P0** scenarios pass on public HTTPS URL; full `run_evals.py` exits 0; `kill -9` + `--after-restart` pass; zero open P0 defects; CI green. |
 | **No-Go** | Any P0 fail, duplicate alerts after restart, stream not live within 30 s, or eval script non-zero with no accepted waiver. |
-| **Conditional Go** | P1 fail only on levels not claimed in README; documented with team sign-off (not for demo-critical paths). |
-
-QA issue **#14** owns the formal Go/No-Go report in team chat.
+| **Conditional Go** | P1 fail only on levels not claimed in README; documented waiver (not for demo-critical paths). |
 
 ---
 
@@ -349,7 +347,7 @@ curl -sS "$URL/openapi.yaml" | head
 | **#11** | This document + [`test-scenarios.md`](test-scenarios.md) |
 | **#12** | Execute P0 API, stream, eval ticks, restart |
 | **#13** | Execute P0 daily + P1 indicators, load, fundamentals, news, credits |
-| **#14** | UI, public URL, README, Go/No-Go before 12:10 UTC-3 |
+| **#14** | UI, public URL, README, Go/No-Go scorecard |
 
 ### 4.7 Defect handling
 
@@ -358,4 +356,4 @@ curl -sS "$URL/openapi.yaml" | head
 
 ---
 
-*Document version: `run_evals.py` CLI per hackathon spec pack (`--url`, `--cases`, `--only`, `--stream-wait`, `--user`, `--save-state`, `--after-restart`); cases file in-repo at `evals/public_cases.json`. Public `/eval/ticks` per updated spec — requires matching backend PR on `main`.*
+*Document version: `run_evals.py` CLI per hackathon spec pack (`--url`, `--cases`, `--only`, `--stream-wait`, `--user`, `--save-state`, `--after-restart`); cases file in-repo at `evals/public_cases.json`. `POST /eval/ticks` is public (no auth) on `main`.*

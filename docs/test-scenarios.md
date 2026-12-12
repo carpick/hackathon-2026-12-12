@@ -168,9 +168,7 @@ post_ticks '{"ticks":[],"extra":1}'
 
 ## 2. `POST /eval/ticks` — public access, all-or-nothing, state transitions
 
-Use dedicated user `USER=eval-ticks-qa`. Create rules via normal API on `EVAL:*` symbols.
-
-Public `POST /eval/ticks` (no `Authorization` / no `EVAL_TOKEN`) matches the updated hackathon spec; execute §2 against a build where the backend has removed eval `BearerAuth` (`internal/server/server.go`, `api/openapi.yaml`, `TestEvalTicksAuth`). Until that PR merges to `main`, expect `401` from current servers.
+Use dedicated user `USER=eval-ticks-qa`. Create rules via normal API on `EVAL:*` symbols. `POST /eval/ticks` is public (no `Authorization` header).
 
 ### 2.1 Public access without `Authorization` → `200`
 
@@ -482,28 +480,29 @@ Test at **`1440×900`**, **`768×1024`**, **`390×844`** (DevTools device mode).
 
 ---
 
-## 8. Pre-submission Go / No-Go scorecard (Issue #14)
+## 8. Pre-submission Go / No-Go checklist
 
-**Deadline:** 12:10 **UTC-3** (15:10 UTC). **Deployment URL:** _______________
+Production base URL: `https://hackathon20261212.alexhub.dev` (override `URL` in §Variables if testing elsewhere).
 
-| # | Gate | Pass (✓) | Notes |
+| # | Gate | Pass? | Notes |
 | --- | --- | --- | --- |
-| 1 | `cd evals && python3 run_evals.py --url $URL` exit 0 | | |
-| 2 | Restart: `--save-state` → `kill -9` → `--after-restart` exit 0 | | |
-| 3 | P0 manual scenarios §1–4 complete | | |
-| 4 | Claimed levels 4–8: §5–6 spot checks | | |
-| 5 | `GET /healthz`, `/openapi.yaml`, `/docs`, `/` on public HTTPS | | |
-| 6 | UI §7 at 3 viewports | | |
-| 7 | README clean-start matches `go run . migrate` / `serve` / docker | | |
-| 8 | Zero open **P0** GitHub defects | | |
-| 9 | `go test -race ./...` / CI green on release commit | | |
+| 1 | `cd evals && python3 run_evals.py --url $URL` exits 0 | | |
+| 2 | Restart: `--save-state` → `kill -9` → `--after-restart` exits 0 | | |
+| 3 | P0 manual scenarios (§1–4) executed | | |
+| 4 | Levels 4–8 spot checks (§5–6) when claimed in README | | |
+| 5 | Public HTTPS: `GET /healthz`, `/openapi.yaml`, `/docs`, `/` return success | | |
+| 6 | Trader UI (§7) exercised at 1440×900, 768×1024, 390×844 | | |
+| 7 | README quick start: migrate, serve, and/or Docker Compose | | |
+| 8 | No open P0 defects on release commit | | |
+| 9 | `make check` or CI green on release commit | | |
+| 10 | README levels table: all claimed levels 1–9 marked Done | | |
 
-**Levels claimed in README:** L1 __ L2 __ L3 __ L4 __ L5 __ L6 __ L7 __ L8 __ L9 __
-
-**Decision:** ☐ **GO** — demo ready  ☐ **NO-GO** — blockers: _______________
-
-**Sign-off:** QA _______________ Time (UTC-3) _______________
+| Outcome | Use when |
+| --- | --- |
+| **Go** | Every row above passes; demo-critical paths are clean. |
+| **No-Go** | Any P0 failure, duplicate alerts after restart, stream down > 30 s post-restart, or eval runner non-zero. |
+| **Conditional Go** | Only P1 gaps on unclaimed levels, with documented waiver. |
 
 ---
 
-*Aligned with `api/openapi.yaml` and `app/engine/validate.go` once the backend public-API PR merges (`POST /eval/ticks` without Bearer). `evals/run_evals.py` is from the hackathon spec pack (this repo has `evals/public_cases.json` only).*
+*Aligned with `api/openapi.yaml` and `app/engine/validate.go`. `POST /eval/ticks` is public (no Bearer auth). `evals/run_evals.py` ships with the hackathon spec pack; this repo includes `evals/public_cases.json`.*
