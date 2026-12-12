@@ -124,6 +124,12 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+        "503":
+          description: Market data unavailable (server started without TWELVEDATA_API_KEY)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /users/{user_id}/alerts:
     parameters:
       - $ref: "#/components/parameters/user_id"

@@ -24,7 +24,11 @@ export default function App() {
   const [userId, setUserId] = useState(loadUserId)
   const [tab, setTab] = useState<Tab>('dashboard')
   const [rulesRefreshToken, setRulesRefreshToken] = useState(0)
-  const [createdRuleId, setCreatedRuleId] = useState<string | null>(null)
+  // The "Rule created" banner belongs to the user the rule was created for.
+  const [createdRule, setCreatedRule] = useState<{
+    userId: string
+    ruleId: string
+  } | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -44,6 +48,7 @@ export default function App() {
   const onUserIdChange = useCallback((value: string) => {
     const next = value.trim() || 'trader-1'
     setUserId(next)
+    setCreatedRule(null)
     try {
       localStorage.setItem(USER_ID_STORAGE_KEY, next)
     } catch {
@@ -51,9 +56,9 @@ export default function App() {
     }
   }, [])
 
-  const onRuleCreated = useCallback((ruleId: string) => {
+  const onRuleCreated = useCallback((ruleId: string, ownerId: string) => {
     setRulesRefreshToken((t) => t + 1)
-    setCreatedRuleId(ruleId)
+    setCreatedRule({ userId: ownerId, ruleId })
     setTab('dashboard')
   }, [])
 
@@ -127,8 +132,10 @@ export default function App() {
             userId={userId}
             onOpenBuilder={() => setTab('rules')}
             rulesRefreshToken={rulesRefreshToken}
-            createdRuleId={createdRuleId}
-            onDismissCreatedRule={() => setCreatedRuleId(null)}
+            createdRuleId={
+              createdRule?.userId === userId ? createdRule.ruleId : null
+            }
+            onDismissCreatedRule={() => setCreatedRule(null)}
           />
         ) : (
           <RuleBuilder userId={userId} onRuleCreated={onRuleCreated} />
