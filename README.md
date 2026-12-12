@@ -1,6 +1,15 @@
-# Alert engine (hackathon 2026-12-12)
+# Twelve Data Alert Engine
 
-Go alert engine with an embedded Vite + React trader UI, SQLite persistence, Twelve Data market feeds, and a single production binary that serves the API, OpenAPI spec, docs page, and SPA.
+Per-user trading alert rules over Twelve Data daily REST, live WebSocket prices, and injected eval ticks. Rules compile to a stream index; firing is edge-triggered with SQLite WAL persistence. One Go binary embeds the React trader UI, OpenAPI spec, and Scalar API reference.
+
+## Live deployment
+
+| Surface | URL |
+| --- | --- |
+| Trader UI | https://hackathon20261212.alexhub.dev/ |
+| Interactive API docs (Scalar) | https://hackathon20261212.alexhub.dev/docs |
+| OpenAPI spec | https://hackathon20261212.alexhub.dev/openapi.yaml |
+| Health check | https://hackathon20261212.alexhub.dev/healthz |
 
 ## Levels completed (1–9)
 
@@ -18,7 +27,32 @@ Go alert engine with an embedded Vite + React trader UI, SQLite persistence, Twe
 
 Public eval cases in `evals/public_cases.json` go stale after **2026-12-13 00:00 UTC** (crypto/forex windows) and **2026-12-14 00:00 UTC** (US stocks), per `valid_until` / `valid_note` in that file.
 
-## Quick Start (local dev)
+## Repository layout
+
+| Path | Role |
+| --- | --- |
+| `cmd/` | Cobra CLI: `migrate`, `serve` |
+| `app/alert/`, `app/rule/`, `app/stream/`, `app/daily/` | Domain packages (`controller`, `service`, `repository`, `worker` where applicable) |
+| `app/engine/` | Rule validation, operands, mode classification |
+| `app/indicators/`, `app/indicator/` | Daily vs stream indicator math and candle buckets |
+| `app/backtest/` | Daily backtest runner |
+| `internal/` | HTTP server, config, Twelve Data client, market cache, storage, IDs |
+| `api/` | `openapi.yaml` + Go embed for `/openapi.yaml` |
+| `web/` | Vite + React trader UI (`embed.go` serves `dist/`) |
+| `evals/` | `public_cases.json`, `public_candles.json`, `run_evals.py`, `cmd/fetchcandles` |
+| `docs/` | [test-plan.md](docs/test-plan.md), [test-scenarios.md](docs/test-scenarios.md) |
+| `scripts/` | `dev.sh`, `start.sh` (used by `make dev` / `make start`) |
+| `.github/workflows/` | `go-ci.yml`, `web-ci.yml`, `release.yml`, `deploy.yml` |
+
+## How the product evolved
+
+- **Levels 1–3:** Daily backtest and stream evaluation on live WebSocket ticks; deterministic `alert_id` and WAL transactions so `kill -9` never duplicates committed alerts; rules and stream state recover after restart.
+- **Levels 4–5:** Intraday candle closing on bucket boundaries; incremental `sma`/`ema`/`rsi`/`macd`/`bbands`/`roc`; per-symbol rule index so each tick touches only relevant rules.
+- **Levels 6–8:** Fundamental `field` operands on daily rules; shared Twelve Data client with **610/min** credit budget, SQLite response cache, and `429` backoff; earnings fields and `{"news":{"contains":"..."}}` rules polled on a scheduler.
+- **Level 9:** Embedded React trader UI at `/`, workspace switcher, presets and visual rule builder, live alerts feed.
+- **Release path:** SemVer tags from conventional commits on `main`; Docker image to GHCR; VPS deploy with DB backup, `/healthz` smoke check, and automatic `APP_VERSION` rollback on failure; Scalar interactive API reference at `/docs`.
+
+## Quick start
 
 ```bash
 cp .env.example .env   # set TWELVEDATA_API_KEY for live data / backtests
@@ -36,7 +70,7 @@ make dev               # Go backend (air hot reload) + Vite UI on :5173
 
 Vite proxies API routes to the Go server (`/users`, `/eval`, `/healthz`, `/openapi.yaml`, `/docs`). Use `http://localhost:5173` during `make dev`, or `http://localhost:8080` for `make start` / Docker.
 
-## Run locally (Go only)
+### Go server only
 
 ```bash
 cp .env.example .env
@@ -44,7 +78,7 @@ go run . migrate
 go run . serve
 ```
 
-Both commands read `./.env` from the working directory; variables already set in the environment win over the file. Without `TWELVEDATA_API_KEY` the server logs a warning, the live stream and daily scheduler stay idle, and backtest returns `503`.
+`migrate` and `serve` read `./.env` from the working directory; variables already set in the environment win over the file. Without `TWELVEDATA_API_KEY` the server logs a warning, the live stream and daily scheduler stay idle, and backtest returns `503`.
 
 Open `http://127.0.0.1:8080/` (UI), `http://127.0.0.1:8080/openapi.yaml`, `http://127.0.0.1:8080/docs`.
 
@@ -127,13 +161,13 @@ The shared client (`internal/twelvedata/client.go`) uses a **credit counter** pe
 
 ### News rules & OpenAPI
 
-News rules use the same rules API with a condition leaf `{"news": {"contains": "substring"}}` (see `api/openapi.yaml` schemas `Condition` / `NewsCondition`). Machine-readable API: `/openapi.yaml` and human index at `/docs`.
+News rules use the same rules API with a condition leaf `{"news": {"contains": "substring"}}` (see `api/openapi.yaml` schemas `Condition` / `NewsCondition`). Machine-readable API: `/openapi.yaml`; interactive **Scalar API Reference** at `/docs`.
 
 ## CI / release
 
 - **Go CI** / **Web CI** on pull requests and `main` (not on version tags).
 - **`release.yml`** (push to `main`): runs Go + Web checks, computes the next SemVer tag from conventional commits since the last `v*.*.*` tag (no version commits to `main`), pushes an annotated tag + GitHub Release, then calls **`deploy.yml`**.
-- **`deploy.yml`**: builds the multi-stage image with `APP_VERSION=<tag>`, pushes to `ghcr.io/carpick/hackathon-2026-12-12:<tag>` and `:latest`, rolls out on the VPS over SSH, updates only `APP_VERSION` in `.env`, runs `docker compose up -d --remove-orphans`, and polls `/healthz` until `"version"` matches the tag.
+- **`deploy.yml`**: builds the multi-stage image with `APP_VERSION=<tag>`, pushes to `ghcr.io/carpick/hackathon-2026-12-12:<tag>` and `:latest`, rolls out on the VPS over SSH, **copies `/data/alerts.db` to `/data/alerts.db.bak`** in the app container before changing `APP_VERSION`, runs `docker compose pull` / `up -d`, and polls `/healthz` until `"version"` matches the tag. If pull, rollout, or smoke check fails, it **restores the previous `APP_VERSION`**, brings the prior image back up, and re-runs `/healthz` against the rolled-back version.
 
 Manual rollback: GitHub Actions → **Deploy VPS** → `workflow_dispatch` with a previous `vX.Y.Z` tag.
 
@@ -149,4 +183,4 @@ golangci-lint run
 
 CI daily backtests use `TWELVEDATA_API_KEY` when set; otherwise `evals/public_candles.json` covers a fixture subset.
 
-Layout: `app/<domain>/{controller,service,repository,worker}`, `cmd/` cobra commands, `gin` middleware chain, `log/slog`.
+Backend conventions: `app/<domain>/{controller,service,repository,worker}`, `cmd/` cobra commands, `gin` middleware chain, `log/slog`. Web UI notes: [`web/AGENTS.md`](web/AGENTS.md).
