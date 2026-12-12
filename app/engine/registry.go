@@ -32,26 +32,54 @@ func resolveValue(op Operand, _, cur EvalContext) (float64, bool) {
 	return *op.Value, true
 }
 
-func resolvePrice(_ Operand, _, cur EvalContext) (float64, bool) {
-	v, ok := cur["price"]
-	return v, ok
+func resolvePrice(_ Operand, prev, cur EvalContext) (float64, bool) {
+	if cur != nil {
+		if v, ok := cur["price"]; ok {
+			return v, true
+		}
+	}
+	if prev != nil {
+		if v, ok := prev["price"]; ok {
+			return v, true
+		}
+	}
+	return 0, false
 }
 
-func resolveIndicator(op Operand, _, cur EvalContext) (float64, bool) {
+func resolveIndicator(op Operand, prev, cur EvalContext) (float64, bool) {
 	if op.Indicator == nil {
 		return 0, false
 	}
 	key := indicatorKey(*op.Indicator)
-	v, ok := cur[key]
-	return v, ok
+	if cur != nil {
+		if v, ok := cur[key]; ok {
+			return v, true
+		}
+	}
+	if prev != nil {
+		if v, ok := prev[key]; ok {
+			return v, true
+		}
+	}
+	return 0, false
 }
 
-func resolveField(op Operand, _, cur EvalContext) (float64, bool) {
+func resolveField(op Operand, prev, cur EvalContext) (float64, bool) {
 	if op.Field == nil {
 		return 0, false
 	}
-	v, ok := cur["field:"+*op.Field]
-	return v, ok
+	fieldKey := "field:" + *op.Field
+	if cur != nil {
+		if v, ok := cur[fieldKey]; ok {
+			return v, true
+		}
+	}
+	if prev != nil {
+		if v, ok := prev[fieldKey]; ok {
+			return v, true
+		}
+	}
+	return 0, false
 }
 
 func indicatorKey(ind IndicatorOperand) string {

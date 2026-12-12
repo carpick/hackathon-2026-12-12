@@ -5,16 +5,20 @@ import (
 	"net/http"
 
 	"github.com/carpick/hackathon-2026-12-12/app/engine"
+	"github.com/carpick/hackathon-2026-12-12/app/rule/repository"
 	"github.com/carpick/hackathon-2026-12-12/app/rule/service"
+	"github.com/carpick/hackathon-2026-12-12/app/stream"
 	"github.com/gin-gonic/gin"
 )
 
 type Controller struct {
-	svc *service.Service
+	svc    *service.Service
+	stream *stream.Service
+	repo   *repository.Repository
 }
 
-func New(svc *service.Service) *Controller {
-	return &Controller{svc: svc}
+func New(svc *service.Service, repo *repository.Repository, streamSvc *stream.Service) *Controller {
+	return &Controller{svc: svc, repo: repo, stream: streamSvc}
 }
 
 func (c *Controller) Create(ctx *gin.Context) {
@@ -28,6 +32,11 @@ func (c *Controller) Create(ctx *gin.Context) {
 	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	if c.stream != nil && c.repo != nil {
+		if rule, err := c.repo.GetByID(ctx.Request.Context(), ruleID); err == nil {
+			_ = c.stream.OnRuleCreated(ctx.Request.Context(), rule)
+		}
 	}
 	ctx.JSON(http.StatusCreated, gin.H{"rule_id": ruleID})
 }
@@ -52,6 +61,9 @@ func (c *Controller) Delete(ctx *gin.Context) {
 		}
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 		return
+	}
+	if c.stream != nil {
+		_ = c.stream.OnRuleDeleted(ctx.Request.Context(), ruleID)
 	}
 	ctx.Status(http.StatusNoContent)
 }
