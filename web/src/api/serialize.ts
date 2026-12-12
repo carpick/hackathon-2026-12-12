@@ -5,20 +5,11 @@ import type {
   Operand,
 } from './types.ts'
 
-const INDICATOR_KEYS_ALLOWED = new Set([
-  'name',
-  'interval',
-  'time_period',
-  'output',
-])
-
 function serializeIndicator(ind: IndicatorOperand): Record<string, unknown> {
   const out: Record<string, unknown> = {
     name: ind.name,
     interval: ind.interval,
-  }
-  if (ind.time_period !== undefined) {
-    out.time_period = ind.time_period
+    time_period: ind.time_period,
   }
   if (ind.output !== undefined) {
     out.output = ind.output
@@ -70,17 +61,4 @@ export function serializeCondition(condition: Condition): Record<string, unknown
     }
   }
   throw new Error('invalid condition shape')
-}
-
-export function validateIndicatorShapeForApi(ind: IndicatorOperand): void {
-  for (const key of Object.keys(ind) as (keyof IndicatorOperand)[]) {
-    if (
-      ind[key] !== undefined &&
-      !INDICATOR_KEYS_ALLOWED.has(key as string)
-    ) {
-      throw new Error(
-        `indicator field ${key} is not accepted by the API serializer`,
-      )
-    }
-  }
 }

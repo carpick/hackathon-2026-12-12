@@ -19,7 +19,7 @@ const dailyCond = {
 }
 
 describe('rules domain', () => {
-  it('computeRuleMode classifies daily vs stream', () => {
+  it('computeRuleMode classifies daily vs stream vs news', () => {
     expect(computeRuleMode(streamCond)).toBe('stream')
     expect(computeRuleMode(dailyCond)).toBe('daily')
     expect(
@@ -29,6 +29,7 @@ describe('rules domain', () => {
         right: { value: 0 },
       }),
     ).toBe('daily')
+    expect(computeRuleMode({ news: { contains: 'earnings' } })).toBe('news')
   })
 
   it('detects intraday indicators and mixed intervals', () => {

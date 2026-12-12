@@ -9,7 +9,9 @@ type Tab = 'dashboard' | 'rules'
 
 function loadUserId(): string {
   try {
-    return localStorage.getItem(USER_ID_STORAGE_KEY) ?? 'demo-user'
+    const stored = localStorage.getItem(USER_ID_STORAGE_KEY)
+    const trimmed = stored?.trim()
+    return trimmed || 'demo-user'
   } catch {
     return 'demo-user'
   }
@@ -36,9 +38,10 @@ export default function App() {
   }, [])
 
   const onUserIdChange = useCallback((value: string) => {
-    setUserId(value)
+    const next = value.trim() || 'demo-user'
+    setUserId(next)
     try {
-      localStorage.setItem(USER_ID_STORAGE_KEY, value)
+      localStorage.setItem(USER_ID_STORAGE_KEY, next)
     } catch {
       /* ignore quota / private mode */
     }
