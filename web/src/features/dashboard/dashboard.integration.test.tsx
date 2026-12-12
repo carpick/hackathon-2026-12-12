@@ -115,19 +115,15 @@ describe('dashboard integration', () => {
   })
 
   async function switchWorkspace(toUserId: string) {
-    const trigger = screen.getByRole('button', {
-      name: new RegExp(
-        `(trader-1|qa-ui-1|${toUserId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`,
-        'i',
-      ),
-    })
+    const [trigger] = screen.getAllByRole('button', { name: /^Workspace /i })
     fireEvent.click(trigger)
     const input = await screen.findByLabelText(/switch or add user/i)
     fireEvent.change(input, { target: { value: toUserId } })
     fireEvent.click(screen.getByRole('button', { name: /^Switch$/i }))
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: new RegExp(toUserId, 'i') }))
-        .toBeTruthy()
+      expect(
+        screen.getByRole('button', { name: `Workspace ${toUserId}` }),
+      ).toBeTruthy()
     })
   }
 
